@@ -22,7 +22,7 @@ namespace NpcsAlive
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_stats", "na_stats - NPC count, update time and memory on the server"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_clear", "na_clear - delete all test NPCs and anchors"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_village",
-                "na_village preview [count] | preview clear - debug: place a row of random generated houses east of you at once, for free; or remove all previews"));
+                "na_village | na_village preview village | preview [count] | preview stairs | preview clear - village plan for this zone; debug previews"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_anchors", "na_anchors - list anchors and your distance to each"));
         }
 
@@ -95,7 +95,8 @@ namespace NpcsAlive
                 return;
             }
             Jotunn.Logger.LogInfo($"[cmd] {line} from {host} at {Simulation.Anchors.Fmt(pos)}");
-            string[] args = line.Split(' ');
+            // Extra spaces, such as a trailing one, are not arguments.
+            string[] args = line.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
             NpcManager mgr = NpcManager.Instance;
             switch (args[0])
             {
@@ -117,7 +118,15 @@ namespace NpcsAlive
                     Reply(sender, $"Deleted {mgr.ClearAll()} NPCs and all anchors.");
                     break;
                 case "na_village":
-                    if (args.Length >= 3 && args[1] == "preview" && args[2] == "clear")
+                    if (args.Length == 1)
+                    {
+                        Reply(sender, VillageSite.Summary(VillageSite.PlanAt(pos)) + " To place it all now: na_village preview village");
+                    }
+                    else if (args.Length >= 3 && args[1] == "preview" && args[2] == "village")
+                    {
+                        Reply(sender, VillageSite.PreviewVillage(pos));
+                    }
+                    else if (args.Length >= 3 && args[1] == "preview" && args[2] == "clear")
                     {
                         Reply(sender, $"Removed {VillageBuild.ClearPreview()} preview pieces.");
                     }

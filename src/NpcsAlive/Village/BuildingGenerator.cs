@@ -43,6 +43,17 @@ namespace NpcsAlive.Village
         Logs,
     }
 
+    /// <summary>What a building is for; decides walls and contents.</summary>
+    internal enum Purpose
+    {
+        /// <summary>Walls, door, beds, fire, chests.</summary>
+        Home,
+        /// <summary>Walls and door, chests along the walls; the village stockpile.</summary>
+        Storage,
+        /// <summary>Roof on posts, open sides; contents from the caller (kitchen, workbench).</summary>
+        Open,
+    }
+
     /// <summary>Everything that makes one house differ from another. Made from a seed by <see cref="BuildingGenerator.RandomHouse"/>.</summary>
     internal sealed class HouseStyle
     {
@@ -64,9 +75,10 @@ namespace NpcsAlive.Village
         /// <summary>Modules along X with a window (a half-height wall) in the front and back walls; -1 for none.</summary>
         public int FrontWindow = -1;
         public int BackWindow = -1;
+        public Purpose Purpose = Purpose.Home;
 
         public override string ToString() =>
-            $"{Width}x{Depth} {Roof} roof, {Walls}, door {(SideDoor ? "side" : "front")} {DoorSlot}, fire {FireSlot}, windows {FrontWindow}/{BackWindow}{(Yard ? ", yard" : "")}{(Torches ? ", torches" : "")}";
+            $"{Purpose} {Width}x{Depth} {Roof} roof, {Walls}, door {(SideDoor ? "side" : "front")} {DoorSlot}, fire {FireSlot}, windows {FrontWindow}/{BackWindow}{(Yard ? ", yard" : "")}{(Torches ? ", torches" : "")}";
     }
 
     /// <summary>
@@ -163,7 +175,14 @@ namespace NpcsAlive.Village
             float halfD = st.Depth * Module / 2f;
 
             Floor(list, st.Width, st.Depth, ground);
-            Walls(list, st, halfW, halfD);
+            if (st.Purpose == Purpose.Open)
+            {
+                Posts(list, st.Width, st.Depth, halfW, halfD);
+            }
+            else
+            {
+                Walls(list, st, halfW, halfD);
+            }
             if (st.Roof == RoofStyle.Shed)
             {
                 ShedRoof(list, st, halfW, halfD);
@@ -172,9 +191,19 @@ namespace NpcsAlive.Village
             {
                 GableRoof(list, st, halfW, halfD);
             }
-            Furniture(list, st, halfW, halfD, rng);
-            ClearDoorway(list, st, halfW, halfD);
-            Steps(list, st, halfW, halfD, ground);
+            if (st.Purpose == Purpose.Home)
+            {
+                Furniture(list, st, halfW, halfD, rng);
+            }
+            else if (st.Purpose == Purpose.Storage)
+            {
+                StorageChests(list, st, halfW, halfD);
+            }
+            if (st.Purpose != Purpose.Open)
+            {
+                ClearDoorway(list, st, halfW, halfD);
+                Steps(list, st, halfW, halfD, ground);
+            }
             if (st.Yard)
             {
                 Yard(list, st, halfW, halfD, ground);
@@ -182,6 +211,143 @@ namespace NpcsAlive.Village
 
             list.Sort((a, b) => a.Stage.CompareTo(b.Stage));
             return list;
+        }
+
+        /// <summary>A storage house: walls and a door, chests along the inside of the walls, no fire.</summary>
+        public static HouseStyle StorageStyle(Random rng)
+        {
+            HouseStyle s = RandomHouse(rng);
+            s.Purpose = Purpose.Storage;
+            s.Depth = 2;
+            s.Width = rng.Next(3, 5);
+            s.Yard = false;
+            s.SideDoor = false;
+            s.DoorSlot = s.Width / 2;
+            // No fire, so no roof vent; one window for light.
+            s.FireSlot = -1;
+            s.BackWindow = -1;
+            s.FrontWindow = PickOther(rng, s.Width, s.DoorSlot);
+            return s;
+        }
+
+        /// <summary>An open roof on posts: <paramref name="width"/> by <paramref name="depth"/> modules.</summary>
+        public static HouseStyle OpenStyle(Random rng, int width, int depth)
+        {
+            return new HouseStyle
+            {
+                Purpose = Purpose.Open,
+                Width = width,
+                Depth = depth,
+                Roof = rng.Next(3) == 0 ? RoofStyle.Turf : RoofStyle.Low,
+                FireSlot = -1,
+            };
+        }
+
+        /// <summary>The kitchen: an open roof over a fire, a cooking spit, a table and a chest.</summary>
+        public static List<PieceSpec> Kitchen(Random rng, GroundBelow ground)
+        {
+            HouseStyle st = OpenStyle(rng, 3, 2);
+            // The fire is under the open-ended middle; smoke leaves through the open sides.
+            List<PieceSpec> list = House(st, ground, rng);
+            Add(list, "fire_pit", 0f, 0f, 0f, 0f, Stage.Furniture);
+            Add(list, "piece_cookingstation", 0f, 0f, 0f, 0f, Stage.Furniture);
+            Add(list, "piece_table", -1.8f, 0f, 1.0f, 0f, Stage.Furniture);
+            Add(list, "piece_chest_wood", 2.0f, 0f, 1.2f, 180f, Stage.Furniture);
+            return list;
+        }
+
+        /// <summary>The workbench under an open roof; it marks the village centre.</summary>
+        public static List<PieceSpec> WorkbenchShelter(Random rng, GroundBelow ground)
+        {
+            HouseStyle st = OpenStyle(rng, 2, 2);
+            List<PieceSpec> list = House(st, ground, rng);
+            Add(list, "piece_workbench", 0f, 0f, 0f, 0f, Stage.Furniture);
+            return list;
+        }
+
+        /// <summary>
+        /// A watchtower: a 2 by 2 module platform 2 m up on posts, half walls round it, open towards -Z where two
+        /// stairs climb up from the ground.
+        /// </summary>
+        public static List<PieceSpec> Tower(GroundBelow ground)
+        {
+            var list = new List<PieceSpec>();
+            const int size = 2;
+            float half = size * Module / 2f;
+            const float deck = 2f;
+            // Posts from the ground to the deck at every grid point, stacked deeper where the ground drops.
+            for (int i = 0; i <= size; i++)
+            {
+                for (int j = 0; j <= size; j++)
+                {
+                    float x = Edge(i, size);
+                    float z = Edge(j, size);
+                    float g = ground(x, z);
+                    for (float top = deck; top > g + 0.1f && top > -8f; top -= Module)
+                    {
+                        Add(list, "wood_pole2", x, top - Module / 2f, z, 0f, Stage.Foundation);
+                    }
+                }
+            }
+            for (int i = 0; i < size; i++)
+            {
+                for (int j = 0; j < size; j++)
+                {
+                    Add(list, "wood_floor", Cell(i, size), deck, Cell(j, size), 0f, Stage.Foundation);
+                }
+            }
+            // Half walls round the deck, except the module at the front where the stairs arrive.
+            for (int i = 0; i < size; i++)
+            {
+                float c = Cell(i, size);
+                if (i != 0)
+                {
+                    Add(list, "wood_wall_half", c, deck + 0.5f, -half, 0f, Stage.Walls);
+                }
+                Add(list, "wood_wall_half", c, deck + 0.5f, half, 0f, Stage.Walls);
+                Add(list, "wood_wall_half", -half, deck + 0.5f, c, 90f, Stage.Walls);
+                Add(list, "wood_wall_half", half, deck + 0.5f, c, 90f, Stage.Walls);
+            }
+            // Two stairs up to the open front module: yaw 180 climbs towards +Z (measured in game).
+            float sx = Cell(0, size);
+            for (int k = 0; k < 2; k++)
+            {
+                float z = -half - (k + 0.5f) * Module;
+                float top = deck - k * StairRise;
+                Add(list, "wood_stair", sx, top - StairRise, z, 180f, Stage.Walls);
+            }
+            Add(list, "piece_groundtorch_wood", half - 0.4f, deck, half - 0.4f, 0f, Stage.Furniture);
+            list.Sort((a, b) => a.Stage.CompareTo(b.Stage));
+            return list;
+        }
+
+        /// <summary>Posts at every grid point of the outline, holding up an open roof.</summary>
+        private static void Posts(List<PieceSpec> list, int width, int depth, float halfW, float halfD)
+        {
+            for (int i = 0; i <= width; i++)
+            {
+                for (int j = 0; j <= depth; j++)
+                {
+                    if (i == 0 || i == width || j == 0 || j == depth)
+                    {
+                        Add(list, "wood_pole2", Edge(i, width), Module / 2f, Edge(j, depth), 0f, Stage.Walls);
+                    }
+                }
+            }
+        }
+
+        /// <summary>Chests along the back wall and the front wall beside the door, one per module.</summary>
+        private static void StorageChests(List<PieceSpec> list, HouseStyle st, float halfW, float halfD)
+        {
+            for (int i = 0; i < st.Width; i++)
+            {
+                float x = Cell(i, st.Width);
+                Add(list, "piece_chest_wood", x, 0f, halfD - 0.8f, 180f, Stage.Furniture);
+                if (i != st.DoorSlot)
+                {
+                    Add(list, "piece_chest_wood", x, 0f, -halfD + 0.8f, 0f, Stage.Furniture);
+                }
+            }
         }
 
         /// <summary>Floor tiles, with poles stacked under any grid corner above the ground.</summary>

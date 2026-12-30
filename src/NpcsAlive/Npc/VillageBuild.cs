@@ -131,7 +131,7 @@ namespace NpcsAlive.Npc
         }
 
         /// <summary>Places every piece of a building at once as preview; returns how many were placed.</summary>
-        private static int PlaceBuilding(List<PieceSpec> specs, Vector3 origin, float yaw, string what)
+        public static int PlaceBuilding(List<PieceSpec> specs, Vector3 origin, float yaw, string what, System.Action<GameObject> onPlaced = null)
         {
             var placed = new List<(ZDOID, string)>();
             foreach (PieceSpec s in specs)
@@ -144,6 +144,7 @@ namespace NpcsAlive.Npc
                 }
                 ZDO zdo = go.GetComponent<ZNetView>().GetZDO();
                 zdo.Set(PreviewVar, true);
+                onPlaced?.Invoke(go);
                 placed.Add((zdo.m_uid, s.Prefab));
             }
             what += $" at {Simulation.Anchors.Fmt(origin)}";

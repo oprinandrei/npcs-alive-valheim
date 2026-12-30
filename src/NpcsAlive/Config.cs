@@ -51,6 +51,12 @@ namespace NpcsAlive
         public static ConfigEntry<bool> LogActions;
         public static ConfigEntry<bool> LogChoiceDetails;
         public static ConfigEntry<bool> DumpPieces;
+        public static ConfigEntry<string> PlanTestAt;
+        public static ConfigEntry<float> VillageRadius;
+        public static ConfigEntry<int> HousesPerVillage;
+        public static ConfigEntry<int> TowersPerVillage;
+        public static ConfigEntry<bool> BuildPalisade;
+        public static ConfigEntry<float> MaxHeightDifference;
         public static ConfigEntry<int> MaxSpawnPerCommand;
         public static ConfigEntry<bool> RequireAdmin;
 
@@ -107,6 +113,13 @@ namespace NpcsAlive
             LogActions = f.Bind("Logging", "LogActions", true, "Log NPC actions: choices with scores, felled trees, mined rocks, deliveries, stuck walks.");
             LogChoiceDetails = f.Bind("Logging", "LogChoiceDetails", false,
                 "Add every other option's score to each choice in the log, to see why an NPC chose what it did. Costs time with many NPCs.");
+            VillageRadius = f.Bind("Village", "VillageRadius", 35f, "Radius of a village's palisade around its anchor point, in metres; buildings go inside it.");
+            HousesPerVillage = f.Bind("Village", "HousesPerVillage", 4, "Houses in a village plan, besides the workbench, storage and kitchen.");
+            TowersPerVillage = f.Bind("Village", "TowersPerVillage", 4, "Watchtowers just inside the palisade.");
+            BuildPalisade = f.Bind("Village", "BuildPalisade", true, "Plan a ring of stake walls with a gate around the village.");
+            MaxHeightDifference = f.Bind("Village", "MaxHeightDifference", 2f,
+                "Largest height difference under a building, in metres; steeper plots are not used. The floor goes on the highest point, with posts below.");
+            PlanTestAt = f.Bind("Debug", "PlanTestAt", "", "\"x,z\": on server start, log the village plan for the zone at this position ([village] plan test).");
             DumpPieces = f.Bind("Debug", "DumpPieces", false, "On server start, log every buildable piece with its size and recipe ([piece] lines).");
             StatsLogIntervalSeconds = f.Bind("Logging", "StatsLogIntervalSeconds", 60f, "How often the server logs NPC timing and memory.");
             MaxSpawnPerCommand = f.Bind("Commands", "MaxSpawnPerCommand", 50, "Upper limit for na_spawn.");

@@ -104,6 +104,7 @@ namespace NpcsAlive.Npc
             {
                 _scanned = true;
                 RestoreAnchors();
+                PlanTest();
             }
 
             _npcMsPerFrame.Add(_sw.Elapsed.TotalMilliseconds);
@@ -127,6 +128,24 @@ namespace NpcsAlive.Npc
                 Jotunn.Logger.LogInfo("[stats] " + StatsLine());
                 _npcMsPerFrame.Clear();
                 _frameMs.Clear();
+            }
+        }
+
+        /// <summary>Debug: logs the village plan at PlanTestAt, to compare plans across restarts.</summary>
+        private static void PlanTest()
+        {
+            string[] xz = Config.PlanTestAt.Value.Split(',');
+            if (xz.Length != 2 || !float.TryParse(xz[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float x)
+                || !float.TryParse(xz[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float z))
+            {
+                return;
+            }
+            var sw = Stopwatch.StartNew();
+            Village.VillagePlan plan = VillageSite.PlanAt(new Vector3(x, 0f, z));
+            Jotunn.Logger.LogInfo($"[village] plan test in {sw.ElapsedMilliseconds} ms: {VillageSite.Summary(plan)}");
+            foreach (Village.PlannedBuilding b in plan.Buildings)
+            {
+                Jotunn.Logger.LogInfo($"[village] plan test {b.Name}: {b.Style}, floor {b.Y:0.0}, yaw {b.Yaw:0}");
             }
         }
 
