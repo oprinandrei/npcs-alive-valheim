@@ -120,7 +120,7 @@ namespace NpcsAlive.Npc
             Jotunn.Logger.LogInfo($"[npc] restored {found} saved NPCs; anchors={Anchors.Points.Count}");
         }
 
-        private static List<ZDO> FindNpcZdos()
+        internal static List<ZDO> FindNpcZdos()
         {
             int hash = Config.BodyPrefab.Value.GetStableHashCode();
             var list = new List<ZDO>();

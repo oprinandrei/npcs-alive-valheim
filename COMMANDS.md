@@ -15,6 +15,7 @@ Requirements:
 | `na_stats` | One line of server statistics; see below. The server also logs it every `StatsLogIntervalSeconds` (default 60) as `[stats]`. |
 | `na_anchors` | Lists every anchor and your distance to it. |
 | `na_clear` | Deletes all NPCs, loaded or not, and all anchors. Wood and logs they left stay. |
+| `na_watch` | Debug camera: follows an NPC, wherever it is. Left and right arrow switch NPC (the top left shows which, of how many), up and down arrow zoom. `na_watch` again stops. Meanwhile your game loads the area around the NPC instead of around you, and your character is frozen in place; it is released once the ground under it has loaded again. Runs on your game; the server only sends the NPC list, once a second. |
 
 ## `na_stats` fields
 
