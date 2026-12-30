@@ -18,9 +18,11 @@ namespace NpcsAlive
 
         public static void AddConsoleCommands()
         {
-            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_spawn", "na_spawn [n] - spawn n test NPCs here (default 1); this zone becomes an anchor"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_spawn", "na_spawn [n] [gatherer|builder] - spawn n NPCs here (default 1 gatherer); this zone becomes an anchor; negative n removes that many of the role, nearest first"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_stats", "na_stats - NPC count, update time and memory on the server"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_clear", "na_clear - delete all test NPCs and anchors"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_village",
+                "na_village | na_village preview village | preview [count] | preview stairs | preview clear - village plan for this zone; debug previews"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_anchors", "na_anchors - list anchors and your distance to each"));
         }
 
@@ -93,26 +95,74 @@ namespace NpcsAlive
                 return;
             }
             Jotunn.Logger.LogInfo($"[cmd] {line} from {host} at {Simulation.Anchors.Fmt(pos)}");
-            string[] args = line.Split(' ');
+            // Extra spaces, such as a trailing one, are not arguments.
+            string[] args = line.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
             NpcManager mgr = NpcManager.Instance;
             switch (args[0])
             {
                 case "na_spawn":
                     int n = 1;
-                    if (args.Length > 1 && !int.TryParse(args[1], out n))
+                    string role = Gatherer.RoleName;
+                    for (int a = 1; a < args.Length; a++)
                     {
-                        Reply(sender, "Usage: na_spawn [n]");
-                        return;
+                        if (args[a] == Gatherer.RoleName || args[a] == Builder.RoleName)
+                        {
+                            role = args[a];
+                        }
+                        else if (!int.TryParse(args[a], out n))
+                        {
+                            Reply(sender, "Usage: na_spawn [n] [gatherer|builder]");
+                            return;
+                        }
+                    }
+                    if (n < 0)
+                    {
+                        int removed = mgr.Remove(pos, -n, role);
+                        Reply(sender, $"Removed {removed} {role}{(removed == 1 ? "" : "s")} (nearest first); NPCs now {mgr.CountAll()}");
+                        break;
                     }
                     n = Mathf.Clamp(n, 1, Config.MaxSpawnPerCommand.Value);
-                    mgr.RequestSpawn(pos, n, sender);
-                    Reply(sender, $"Spawning {n} once the zone is loaded on the server.");
+                    mgr.RequestSpawn(pos, n, sender, role);
+                    Reply(sender, $"Spawning {n} {role}{(n > 1 ? "s" : "")} once the zone is loaded on the server.");
                     break;
                 case "na_stats":
                     Reply(sender, mgr.StatsLine());
                     break;
                 case "na_clear":
                     Reply(sender, $"Deleted {mgr.ClearAll()} NPCs and all anchors.");
+                    break;
+                case "na_village":
+                    if (args.Length == 1)
+                    {
+                        VillageProgress vp = VillageProgress.For(pos);
+                        Reply(sender, VillageSite.Summary(vp.Plan) + " " + vp.ProgressText() + " To place it all now: na_village preview village");
+                    }
+                    else if (args.Length >= 3 && args[1] == "preview" && args[2] == "village")
+                    {
+                        Reply(sender, VillageSite.PreviewVillage(pos));
+                    }
+                    else if (args.Length >= 3 && args[1] == "preview" && args[2] == "clear")
+                    {
+                        Reply(sender, $"Removed {VillageBuild.ClearPreview()} preview pieces.");
+                    }
+                    else if (args.Length >= 3 && args[1] == "preview" && args[2] == "stairs")
+                    {
+                        Reply(sender, VillageBuild.PreviewStairs(pos));
+                    }
+                    else if (args.Length >= 2 && args[1] == "preview")
+                    {
+                        int count = 4;
+                        if (args.Length > 2 && !int.TryParse(args[2], out count))
+                        {
+                            Reply(sender, "Usage: na_village preview [count 1-10] | na_village preview clear");
+                            return;
+                        }
+                        Reply(sender, VillageBuild.PreviewHouses(pos, Mathf.Clamp(count, 1, 10)));
+                    }
+                    else
+                    {
+                        Reply(sender, "Usage: na_village preview [count 1-10] | na_village preview clear");
+                    }
                     break;
                 case "na_anchors":
                     var lines = new List<string>();

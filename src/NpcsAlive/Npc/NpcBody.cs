@@ -3,8 +3,8 @@ using UnityEngine;
 namespace NpcsAlive.Npc
 {
     /// <summary>
-    /// What the NPC logic needs from the in-game body. Milestone 0 uses a vanilla skeleton; later phases swap in
-    /// a human-looking body by adding another implementation, without touching the logic.
+    /// What the NPC logic needs from the in-game body. A vanilla skeleton for now; later phases swap in a
+    /// human-looking body by adding another implementation, without touching the logic.
     /// </summary>
     internal interface INpcBody
     {
@@ -12,49 +12,103 @@ namespace NpcsAlive.Npc
         ZDO Zdo { get; }
         Vector3 Position { get; }
 
-        /// <summary>Steps towards <paramref name="target"/>; call every fixed update. Returns true when there.</summary>
-        bool MoveTo(float dt, Vector3 target);
+        /// <summary>The body's Character, used as the attacker of its hits.</summary>
+        Character Character { get; }
+
+        /// <summary>The equipped tool, or null.</summary>
+        ItemDrop.ItemData Tool { get; }
+
+        /// <summary>Puts an item from its prefab name in the body's hands, replacing what it held; the old one stays in the inventory.</summary>
+        bool Equip(string itemPrefab);
+
+        /// <summary>Steps towards <paramref name="target"/>; call every fixed update. Returns true when within <paramref name="range"/>.</summary>
+        bool MoveTo(float dt, Vector3 target, float range);
+
+        void Face(Vector3 point);
 
         void Stop();
     }
 
-    /// <summary>Body built on a vanilla creature prefab whose own AI is replaced by ours (see MonsterAIPatch).</summary>
+    /// <summary>Body built on a vanilla humanoid creature whose own AI is replaced by ours (see MonsterAIPatch).</summary>
     internal sealed class CreatureBody : INpcBody
     {
-        private const float ArriveDistance = 0.75f;
-
-        /// <summary>Times pathfinding found no path and the body walked straight instead.</summary>
+        /// <summary>Steps where pathfinding found no path and the body walked straight instead.</summary>
         public static long PathFailures;
 
         private readonly MonsterAI _ai;
+        private readonly Humanoid _humanoid;
 
         public CreatureBody(MonsterAI ai)
         {
             _ai = ai;
+            _humanoid = ai.GetComponent<Humanoid>();
         }
 
         public bool IsValid => _ai != null && _ai.m_nview != null && _ai.m_nview.IsValid();
         public ZDO Zdo => _ai.m_nview.GetZDO();
         public Vector3 Position => _ai.transform.position;
+        public Character Character => _ai.m_character;
+        public ItemDrop.ItemData Tool => _humanoid != null ? _humanoid.GetCurrentWeapon() : null;
 
-        public bool MoveTo(float dt, Vector3 target)
+        public bool Equip(string itemPrefab)
+        {
+            if (_humanoid == null)
+            {
+                return false;
+            }
+            ItemDrop.ItemData current = _humanoid.m_rightItem;
+            if (current != null && current.m_dropPrefab != null && current.m_dropPrefab.name == itemPrefab)
+            {
+                return true;
+            }
+            // Reuse the copy already in the inventory, so switching tools does not pile up new ones.
+            Inventory inv = _humanoid.GetInventory();
+            ItemDrop.ItemData item = null;
+            foreach (ItemDrop.ItemData it in inv.GetAllItems())
+            {
+                if (it.m_dropPrefab != null && it.m_dropPrefab.name == itemPrefab)
+                {
+                    item = it;
+                    break;
+                }
+            }
+            if (item == null)
+            {
+                item = inv.AddItem(itemPrefab, 1, 1, 0, 0L, "", false);
+            }
+            if (item == null)
+            {
+                return false;
+            }
+            if (current != null)
+            {
+                _humanoid.UnequipItem(current, false);
+            }
+            return _humanoid.EquipItem(item);
+        }
+
+        public bool MoveTo(float dt, Vector3 target, float range)
         {
             Vector3 delta = target - _ai.transform.position;
             delta.y = 0f;
-            if (delta.magnitude < ArriveDistance)
+            if (delta.magnitude <= range)
             {
                 _ai.StopMoving();
                 return true;
             }
-            _ai.MoveTo(dt, target, ArriveDistance, false);
+            // Run to far targets, walk the last metres so the body does not overshoot.
+            bool run = delta.magnitude > range + Config.RunDistance.Value;
+            _ai.MoveTo(dt, target, range, run);
             if (!_ai.m_lastFindPathResult)
             {
-                // No navmesh path (for example the navmesh is not built on the server): walk straight.
+                // No navmesh path yet (tiles are built on demand, so the first requests fail): walk straight.
                 PathFailures++;
-                _ai.MoveTowards(delta.normalized, false);
+                _ai.MoveTowards(delta.normalized, run);
             }
             return false;
         }
+
+        public void Face(Vector3 point) => _ai.LookAt(point);
 
         public void Stop() => _ai.StopMoving();
     }

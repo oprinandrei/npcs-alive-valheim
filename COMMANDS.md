@@ -11,11 +11,16 @@ Requirements:
 
 | Command | Description |
 | --- | --- |
-| `na_spawn [n]` | Spawns `n` test NPCs (default 1, at most `MaxSpawnPerCommand`, default 50) around your position. Your zone becomes an anchor, which the server keeps loaded and simulates even when no player is near. NPCs appear once the anchor area has loaded on the server, after a few seconds. |
+| `na_spawn [n] [gatherer\|builder]` | A negative `n` removes that many NPCs of the role (gatherer if none given), nearest to you first, loaded or not; anchors stay. Example: `na_spawn -10 builder`. `na_spawn [n] builder` spawns builders instead, each holding a hammer (`BuilderToolPrefab`). A builder builds the village plan of its anchor's zone (see `na_village`) piece by piece, building by building (workbench first), each building from floor to walls, roof and furniture. For each piece it takes the vanilla recipe from the stockpile chests, fetching for several pieces at once up to `CarryCapacity`, walks to the spot, hammers for `BuildSecondsPerPiece` and the piece appears. When the chests lack the next piece's materials it waits near the stockpile. A piece that breaks within 2 s for lack of support is skipped. Pieces that already stand at their spot, built by anyone, count as built; a destroyed one is built again. `FreeBuild` (Debug) skips the cost. Without a role, spawns `n` gatherer NPCs, each with a unique Norwegian name shown above its head (first and family name, or a first name only for about a quarter), (default 1, at most `MaxSpawnPerCommand`, default 50) around your position, each with a stone axe and an antler pickaxe. Within `WorkRadius` (60 m) of their anchor they pick up loose resources, take stone, flint and branches from the ground, fell trees, cut logs and mine rocks, and carry everything to chests at the anchor point. Dropped items come first: they pick up every dropped resource, food or trophy in the work area (`PickupItems`, `PickupItemTypes`), take them to the chests, and move items lying at the anchor into a chest, before felling, cutting or mining anything new (`PrioritizeDrops`). Otherwise each choice is scored: job weight × how much the stockpile still needs that item (`StockTargets`) × distance; the log shows the score of each choice. Your zone becomes an anchor, which the server keeps loaded and simulates even when no player is near. NPCs appear once the anchor area has loaded on the server, after a few seconds. |
 | `na_stats` | One line of server statistics; see below. The server also logs it every `StatsLogIntervalSeconds` (default 60) as `[stats]`. |
 | `na_anchors` | Lists every anchor and your distance to it. |
-| `na_clear` | Deletes all test NPCs, loaded or not, and all anchors. Items they dropped stay. |
-| `na_watch` | Debug camera: follows an NPC, wherever it is. Left and right arrow switch NPC (the top left shows which, of how many), up and down arrow zoom. `na_watch` again stops. Meanwhile your game loads the area around the NPC instead of around you, and your character is frozen in place; it is released once the ground under it has loaded again. Runs on your game; the server only sends the NPC list, once a second. |
+| `na_clear` | Deletes all NPCs, loaded or not, and all anchors. Chests, items and logs they left stay. |
+| `na_village` | The village plan for the zone you stand in: its seed, buildings with their positions and piece counts, the plan fingerprint (the same after a restart), and buildings the planner found no room for, and how many pieces of each building stand (`Built n/m`, failed pieces). The village centre is the zone's anchor point. |
+| `na_village preview village` | Debug: places the whole planned village for your zone at once, for free: the workbench (which also stores the village's seed), storage, kitchen, `HousesPerVillage` houses, `TowersPerVillage` towers and a palisade with a gate at `VillageRadius`. Each building faces the centre and goes on the flattest free plot of its ring above water. The server log lists each building's style and, after 10 and 30 seconds, how many pieces still stand. |
+| `na_village preview [count]` | Debug, for the builder milestone: generates `count` random houses (1–10, default 4) and places them all at once, for free, in a row starting 8 m east of you, 4–16 m apart. Houses differ in size (2–6 by 2 or 4 modules of 2 m), roof (steep 45° planks, low 26° planks, turf, or a single-slope shed), walls (planks or round logs), door position, furniture, a fenced yard and torches. Floors sit on the highest ground, with poles down to lower ground. The server log gives each house's style and, after 10 and 30 seconds, how many pieces still stand and which broke (`[village]`). |
+| `na_village preview stairs` | Debug: four stairs in a row going east, turned 0°, 90°, 180° and 270°, each with a wall to its north standing for the house and 1 to 4 torches to tell them apart. Used to find which turn climbs up to a door. |
+| `na_village preview clear` | Removes every preview piece, loaded or not. |
+| `na_watch` | Debug camera: follows an NPC, wherever it is. Left and right arrow, or left and right mouse click, switch to the previous and next NPC (the top left shows its name, and which of how many). Your character takes no input meanwhile, so clicks do not attack. Move the mouse to look around the NPC; the mouse wheel, or up and down arrow, zooms in and out (2 to 60 m). `na_watch` again stops. Meanwhile your game loads the area around the NPC instead of around you, and your character is frozen in place; it is released once the ground under it has loaded again. Runs on your game; the server only sends the NPC list, once a second. |
 
 ## `na_stats` fields
 
@@ -29,8 +34,27 @@ Requirements:
 | `frames` | Frames measured since the last stats line |
 | `heapMB`, `rssMB` | Managed heap and whole-process memory |
 | `instances` | Game objects the server has created |
-| `drops` | Items dropped by NPCs since the server started |
-| `stuck` | Walks that timed out and were replaced by a new target |
+| `trees`, `logs`, `rocks`, `pickables` | Standing trees, fallen logs, rocks that drop a `MineDrops` item, and `PickablePrefabs` on the ground, loaded on the server: the gatherers' possible targets |
+| `items` | Dropped items NPCs fetch (`PickupItems` or of a `PickupItemTypes` type) loaded on the server, including those at the stockpiles |
+| `chests` | `ChestPrefab` chests loaded on the server, anywhere |
+| `hits` | Axe and pickaxe hits by NPCs since the server started |
+| `felled` | Standing trees NPCs cut down (each leaves a log) |
+| `logsCut` | Logs NPCs cut up (each leaves wood or smaller logs) |
+| `mined` | Rocks or rock parts NPCs broke |
+| `taken` | Ground pickables (stone, flint, branches) NPCs took |
+| `picked` | Loose items NPCs picked up since the server started |
+| `carried` | Items the loaded NPCs carry right now |
+| `delivered` | Items NPCs brought to their stockpile since the server started |
+| `inChests` | Of those, items that went into a chest; the rest went on the ground because no chest had room |
+| `chestsPlaced` | Chests the server placed at anchors (`AutoPlaceChest`, at most `MaxChests` per anchor) |
+| `jobs` | What the loaded NPCs are doing right now, as `Job:count`; builder jobs start with B (`BBuild`, `BFetch`, `BWaitForMaterials`, `BIdle`) |
+| `stuck` | Walks to a target that timed out; that target is skipped for `TargetRetrySeconds` |
+| `builders` | Loaded builder NPCs |
+| `piecesBuilt` | Pieces builders placed since the server started |
+| `piecesFailed` | Placed pieces that broke within 2 s for lack of support; skipped afterwards |
+| `materialsWaiting` | Builder decisions spent waiting because the chests lacked the next piece's materials |
+| `deaths` | NPCs that died since the server started; the log has a `died` line and the hits before it |
+| `impactsIgnored` | Hits from falling trees or rolling logs ignored because `IgnoreImpactDamage` is on |
 | `pathFails` | Steps where pathfinding found no path and the NPC walked straight |
 | `notServerOwned` | Loaded NPCs owned by a player instead of the server; should be 0 |
 
@@ -39,7 +63,7 @@ Requirements:
 Server log lines from the mod:
 
 ```
-docker compose exec valheim grep -E "\[npc|\[anchor|\[stats|\[cmd|Exception" /opt/valheim/bepinex/BepInEx/LogOutput.log
+docker compose exec valheim grep -E "\[npc|\[anchor|\[stockpile|\[stats|\[cmd|Exception" /opt/valheim/bepinex/BepInEx/LogOutput.log
 ```
 
-`[cmd]` is a command received, `[anchor]` an anchor added or loaded, `[npc ...]` an NPC spawned, loaded or dropping an item, and a `owner changed` warning means a player took over an NPC.
+`[cmd]` is a command received, `[anchor]` an anchor added or loaded, `[stockpile]` a chest placed, `[npc <id> <name>]` an NPC spawned or loaded, a choice with its score (and the other options' scores when `LogChoiceDetails` is on), a felled tree, cut log or mined rock, an item picked up or taken, a delivery, or a stuck walk, `[npc <id> <name> builder]` a piece started, materials fetched or waited for, or the village finished, `[village]` a village plan, and a `owner changed` warning means a player took over an NPC.

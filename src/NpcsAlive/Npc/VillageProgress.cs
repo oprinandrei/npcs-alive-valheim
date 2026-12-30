@@ -1,0 +1,241 @@
+using System.Collections.Generic;
+using NpcsAlive.Village;
+using UnityEngine;
+
+namespace NpcsAlive.Npc
+{
+    /// <summary>
+    /// A village plan with what is built of it. A piece counts as built when a piece of the same prefab stands
+    /// within 0.3 m of its spot, whoever built it; a piece destroyed later is simply not built any more, so it goes
+    /// back in the queue. Checked against the loaded pieces every few seconds; one instance per village, shared by
+    /// its builders.
+    /// </summary>
+    internal sealed class VillageProgress
+    {
+        private const float RefreshSeconds = 4f;
+        private const float Match = 0.3f;
+
+        /// <summary>One plan piece in world space.</summary>
+        internal struct Item
+        {
+            public int Building;
+            public PieceSpec Spec;
+            public Vector3 Pos;
+            public Quaternion Rot;
+        }
+
+        private static readonly Dictionary<Vector3, VillageProgress> s_villages = new Dictionary<Vector3, VillageProgress>();
+
+        public readonly VillagePlan Plan;
+        public readonly Vector3 Center;
+        public readonly List<Item> Items = new List<Item>();
+        private readonly bool[] _built;
+        /// <summary>Pieces that broke right after placing; not tried again until the server restarts.</summary>
+        private readonly HashSet<int> _failed = new HashSet<int>();
+        /// <summary>Piece index → builder working on it, so two builders take different pieces.</summary>
+        private readonly Dictionary<int, ZDOID> _claims = new Dictionary<int, ZDOID>();
+        private float _nextRefresh;
+
+        public int BuiltCount { get; private set; }
+        public int FailedCount => _failed.Count;
+
+        private VillageProgress(Vector3 center)
+        {
+            Center = center;
+            Plan = VillageSite.PlanAt(center);
+            for (int b = 0; b < Plan.Buildings.Count; b++)
+            {
+                PlannedBuilding pb = Plan.Buildings[b];
+                var origin = new Vector3(pb.X, pb.Y, pb.Z);
+                foreach (PieceSpec s in pb.Pieces)
+                {
+                    VillageBuild.ToWorld(s, origin, pb.Yaw, out Vector3 pos, out Quaternion rot);
+                    Items.Add(new Item { Building = b, Spec = s, Pos = pos, Rot = rot });
+                }
+            }
+            _built = new bool[Items.Count];
+        }
+
+        /// <summary>The village whose centre is the anchor point of the zone around <paramref name="anyPoint"/>.</summary>
+        public static VillageProgress For(Vector3 anyPoint)
+        {
+            Vector3 c = ZoneSystem.GetZonePos(ZoneSystem.GetZone(anyPoint));
+            if (!s_villages.TryGetValue(c, out VillageProgress v))
+            {
+                v = new VillageProgress(c);
+                s_villages[c] = v;
+                Jotunn.Logger.LogInfo($"[village] {VillageSite.Summary(v.Plan)}");
+            }
+            v.RefreshIfDue();
+            return v;
+        }
+
+        public bool IsBuilt(int i) => _built[i];
+
+        public void MarkBuilt(int i)
+        {
+            if (!_built[i])
+            {
+                _built[i] = true;
+                BuiltCount++;
+            }
+        }
+
+        public void MarkFailed(int i) => _failed.Add(i);
+
+        public void RefreshIfDue()
+        {
+            if (Time.time < _nextRefresh || ZNetScene.instance == null)
+            {
+                return;
+            }
+            _nextRefresh = Time.time + RefreshSeconds;
+            // Loaded pieces near the village, by prefab.
+            float r = Config.VillageRadius.Value + 10f;
+            var byPrefab = new Dictionary<string, List<Vector3>>();
+            foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
+            {
+                if (view == null || !view.TryGetComponent(out Piece _))
+                {
+                    continue;
+                }
+                Vector3 p = view.transform.position;
+                if (WorldScan.FlatSqr(p, Center) > r * r)
+                {
+                    continue;
+                }
+                string name = WorldScan.PrefabName(view.gameObject);
+                if (!byPrefab.TryGetValue(name, out List<Vector3> list))
+                {
+                    byPrefab[name] = list = new List<Vector3>();
+                }
+                list.Add(p);
+            }
+            int built = 0;
+            for (int i = 0; i < Items.Count; i++)
+            {
+                _built[i] = false;
+                if (byPrefab.TryGetValue(Items[i].Spec.Prefab, out List<Vector3> list))
+                {
+                    foreach (Vector3 p in list)
+                    {
+                        if ((p - Items[i].Pos).sqrMagnitude < Match * Match)
+                        {
+                            _built[i] = true;
+                            built++;
+                            break;
+                        }
+                    }
+                }
+            }
+            BuiltCount = built;
+            // What the rest of the plan still costs, for the gatherers' stock targets.
+            _remaining.Clear();
+            for (int i = 0; i < Items.Count; i++)
+            {
+                if (_built[i] || _failed.Contains(i))
+                {
+                    continue;
+                }
+                foreach (KeyValuePair<string, int> kv in Builder.Cost(Items[i].Spec.Prefab))
+                {
+                    _remaining.TryGetValue(kv.Key, out int n);
+                    _remaining[kv.Key] = n + kv.Value;
+                }
+            }
+        }
+
+        private readonly Dictionary<string, int> _remaining = new Dictionary<string, int>();
+
+        /// <summary>Materials the unbuilt part of every known village still needs.</summary>
+        public static int RemainingNeed(string resource)
+        {
+            int n = 0;
+            foreach (VillageProgress v in s_villages.Values)
+            {
+                v._remaining.TryGetValue(resource, out int r);
+                n += r;
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// The next piece to build: buildings in plan order (workbench first), each finished before the next starts,
+        /// pieces in build order; not built, not failed, not taken by another builder. -1 when the village is done.
+        /// </summary>
+        public int Next(ZDOID builder)
+        {
+            for (int i = 0; i < Items.Count; i++)
+            {
+                if (_built[i] || _failed.Contains(i))
+                {
+                    continue;
+                }
+                if (_claims.TryGetValue(i, out ZDOID who) && who != builder)
+                {
+                    continue;
+                }
+                return i;
+            }
+            return -1;
+        }
+
+        /// <summary>Up to <paramref name="max"/> pieces from <paramref name="first"/> on that are still to build, for fetching their materials in one trip.</summary>
+        public IEnumerable<int> Upcoming(int first, int max, ZDOID builder)
+        {
+            int n = 0;
+            for (int i = first; i < Items.Count && n < max; i++)
+            {
+                if (_built[i] || _failed.Contains(i) || (_claims.TryGetValue(i, out ZDOID who) && who != builder))
+                {
+                    continue;
+                }
+                n++;
+                yield return i;
+            }
+        }
+
+        public void Claim(int i, ZDOID builder)
+        {
+            Release(builder);
+            _claims[i] = builder;
+        }
+
+        public void Release(ZDOID builder)
+        {
+            var mine = new List<int>();
+            foreach (KeyValuePair<int, ZDOID> kv in _claims)
+            {
+                if (kv.Value == builder)
+                {
+                    mine.Add(kv.Key);
+                }
+            }
+            foreach (int i in mine)
+            {
+                _claims.Remove(i);
+            }
+        }
+
+        /// <summary>"workbench 25/25, storage 10/53, ..." for na_village.</summary>
+        public string ProgressText()
+        {
+            var built = new int[Plan.Buildings.Count];
+            var total = new int[Plan.Buildings.Count];
+            for (int i = 0; i < Items.Count; i++)
+            {
+                total[Items[i].Building]++;
+                if (_built[i])
+                {
+                    built[Items[i].Building]++;
+                }
+            }
+            var parts = new List<string>();
+            for (int b = 0; b < built.Length; b++)
+            {
+                parts.Add($"{Plan.Buildings[b].Name} {built[b]}/{total[b]}");
+            }
+            return $"Built {BuiltCount}/{Items.Count} pieces ({FailedCount} failed): " + string.Join(", ", parts) + ".";
+        }
+    }
+}

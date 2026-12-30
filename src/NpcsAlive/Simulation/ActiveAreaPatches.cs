@@ -124,6 +124,22 @@ namespace NpcsAlive.Simulation
         private static readonly List<ZDO> s_objects = new List<ZDO>();
         private static readonly List<ZDO> s_tmp = new List<ZDO>();
         private static readonly HashSet<ZDO> s_seen = new HashSet<ZDO>();
+        private static readonly Dictionary<int, bool> s_playerOnly = new Dictionary<int, bool>();
+
+        /// <summary>
+        /// Objects whose RPC handlers only work in a player's game: Pickable.RPC_Pick uses Player.m_localPlayer,
+        /// which is null on the server. The server neither claims these nor keeps them.
+        /// </summary>
+        private static bool IsPlayerOnly(int prefabHash)
+        {
+            if (!s_playerOnly.TryGetValue(prefabHash, out bool result))
+            {
+                GameObject prefab = ZNetScene.instance != null ? ZNetScene.instance.GetPrefab(prefabHash) : null;
+                result = prefab != null && prefab.GetComponent<Pickable>() != null;
+                s_playerOnly[prefabHash] = result;
+            }
+            return result;
+        }
 
         private static bool Prefix(ZDOMan __instance, Vector3 refPosition, long uid)
         {
@@ -149,7 +165,7 @@ namespace NpcsAlive.Simulation
                     continue;
                 }
                 Vector3 pos = zdo.GetPosition();
-                bool inArea = ZNetScene.InActiveArea(pos, refZone) || Anchors.InAnyArea(pos);
+                bool inArea = !IsPlayerOnly(zdo.GetPrefab()) && (ZNetScene.InActiveArea(pos, refZone) || Anchors.InAnyArea(pos));
                 if (zdo.GetOwner() == uid)
                 {
                     if (!inArea)
