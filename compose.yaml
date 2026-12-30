@@ -10,7 +10,7 @@ services:
     environment:
       SERVER_NAME: NPCs Alive Dev
       WORLD_NAME: NpcsAliveDev
-      SERVER_PASS: ${SERVER_PASS:-valheimdev}
+      SERVER_PASS: ${SERVER_PASS:-}
       SERVER_PUBLIC: "false"
       ADMINLIST_IDS: ${ADMIN_STEAM_ID:-}
       BEPINEX: "true"

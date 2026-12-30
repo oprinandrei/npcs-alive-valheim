@@ -15,7 +15,7 @@ Valheim mod in C# (net48) on BepInEx and Jötunn, with a Docker test server. `RE
 
 Add `-c Release` to either build command to create `artifacts/NpcsAlive-<version>.zip` for Thunderstore. Release builds are not copied to the server or the game.
 
-There are no automated tests: the check above only shows that the mod loads. In-game behavior has to be checked by joining `127.0.0.1:2456` (password `valheimdev` unless `.env` changes it).
+There are no automated tests: the check above only shows that the mod loads. In-game behavior has to be checked by joining `127.0.0.1:2456` (no password unless `.env` sets `SERVER_PASS`).
 
 ## Things to know
 
@@ -30,6 +30,7 @@ There are no automated tests: the check above only shows that the mod loads. In-
 ## Where things are
 
 - `src/NpcsAlive/Plugin.cs`: entry point; applies all `[HarmonyPatch]` classes in the assembly.
+- `src/NpcsAlive/Commands.cs`: the `na_` console commands. `COMMANDS.md` documents them and the `na_stats` fields: update it in the same change whenever a command, its arguments, a stats field or a related config setting changes.
 - `src/NpcsAlive/NpcsAlive.csproj`: the mod version (set only here), the Jötunn version (keep in sync with `package/manifest.json`), and the deploy and packaging steps.
 - `compose.yaml`, `server/build.sh`: test server and Docker build.
 - `.env`, `Environment.props`: per-machine settings, ignored by git. Each has a committed `.example` file.

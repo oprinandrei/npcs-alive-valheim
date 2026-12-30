@@ -18,7 +18,10 @@ namespace NpcsAlive
         private void Awake()
         {
             // Applies every [HarmonyPatch] class in this assembly.
+            NpcsAlive.Config.Bind(Config);
             _harmony.PatchAll(typeof(Plugin).Assembly);
+            gameObject.AddComponent<Npc.NpcManager>();
+            Commands.AddConsoleCommands();
             Jotunn.Logger.LogInfo($"{PluginName} {PluginVersion} loaded");
         }
 
