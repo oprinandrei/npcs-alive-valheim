@@ -11,10 +11,10 @@ Requirements:
 
 | Command | Description |
 | --- | --- |
-| `na_spawn [n]` | Spawns `n` test NPCs (default 1, at most `MaxSpawnPerCommand`, default 50) around your position. Your zone becomes an anchor, which the server keeps loaded and simulates even when no player is near. NPCs appear once the anchor area has loaded on the server, after a few seconds. |
+| `na_spawn [n]` | Spawns `n` woodcutter NPCs, each holding a stone axe. They fell a tree, cut its logs, pick up the wood and carry it to the anchor point, then start again (default 1, at most `MaxSpawnPerCommand`, default 50) around your position. Your zone becomes an anchor, which the server keeps loaded and simulates even when no player is near. NPCs appear once the anchor area has loaded on the server, after a few seconds. |
 | `na_stats` | One line of server statistics; see below. The server also logs it every `StatsLogIntervalSeconds` (default 60) as `[stats]`. |
 | `na_anchors` | Lists every anchor and your distance to it. |
-| `na_clear` | Deletes all test NPCs, loaded or not, and all anchors. Items they dropped stay. |
+| `na_clear` | Deletes all NPCs, loaded or not, and all anchors. Wood and logs they left stay. |
 
 ## `na_stats` fields
 
@@ -28,8 +28,17 @@ Requirements:
 | `frames` | Frames measured since the last stats line |
 | `heapMB`, `rssMB` | Managed heap and whole-process memory |
 | `instances` | Game objects the server has created |
-| `drops` | Items dropped by NPCs since the server started |
-| `stuck` | Walks that timed out and were replaced by a new target |
+| `trees` | Trees and logs loaded on the server, the NPCs' possible targets |
+| `hits` | Axe hits by NPCs since the server started |
+| `felled` | Standing trees NPCs cut down (each leaves a log) |
+| `logsCut` | Logs NPCs cut up (each leaves wood or smaller logs) |
+| `items` | Loose items of the `PickupItems` kinds loaded on the server, including the stockpiles |
+| `picked` | Items NPCs picked up since the server started |
+| `carried` | Items the loaded NPCs carry right now |
+| `delivered` | Items NPCs dropped at their stockpile since the server started |
+| `stuck` | Walks to a tree or item that timed out; that target is skipped for `TargetRetrySeconds` |
+| `deaths` | NPCs that died since the server started; the log has a `died` line and the hits before it |
+| `impactsIgnored` | Hits from falling trees or rolling logs ignored because `IgnoreImpactDamage` is on |
 | `pathFails` | Steps where pathfinding found no path and the NPC walked straight |
 | `notServerOwned` | Loaded NPCs owned by a player instead of the server; should be 0 |
 
@@ -41,4 +50,4 @@ Server log lines from the mod:
 docker compose exec valheim grep -E "\[npc|\[anchor|\[stats|\[cmd|Exception" /opt/valheim/bepinex/BepInEx/LogOutput.log
 ```
 
-`[cmd]` is a command received, `[anchor]` an anchor added or loaded, `[npc ...]` an NPC spawned, loaded or dropping an item, and a `owner changed` warning means a player took over an NPC.
+`[cmd]` is a command received, `[anchor]` an anchor added or loaded, `[npc ...]` an NPC spawned, loaded, choosing a tree, felling it, cutting a log, picking up or delivering wood, or stuck, and a `owner changed` warning means a player took over an NPC.

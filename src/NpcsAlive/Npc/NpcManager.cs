@@ -15,7 +15,7 @@ namespace NpcsAlive.Npc
     {
         public static NpcManager Instance { get; private set; }
 
-        private readonly Dictionary<MonsterAI, TestVillager> _npcs = new Dictionary<MonsterAI, TestVillager>();
+        private readonly Dictionary<MonsterAI, Woodcutter> _npcs = new Dictionary<MonsterAI, Woodcutter>();
         private readonly HashSet<MonsterAI> _notNpcs = new HashSet<MonsterAI>();
         private readonly List<(Vector3 pos, long requester)> _pendingSpawns = new List<(Vector3, long)>();
         private readonly Stopwatch _sw = new Stopwatch();
@@ -25,8 +25,14 @@ namespace NpcsAlive.Npc
         private float _statsTimer;
         private float _pruneTimer;
 
-        public long DropCount;
+        public long Hits;
+        public long TreesFelled;
+        public long LogsCut;
         public long StuckCount;
+        public long Deaths;
+        public long ItemsPicked;
+        public long ItemsDelivered;
+        public long ImpactsIgnored;
 
         public int Count => _npcs.Count;
 
@@ -38,9 +44,9 @@ namespace NpcsAlive.Npc
         private static bool IsServer => ZNet.instance != null && ZNet.instance.IsServer();
 
         /// <summary>The NPC behind <paramref name="ai"/>, or null for ordinary creatures and on clients.</summary>
-        public TestVillager Get(MonsterAI ai)
+        public Woodcutter Get(MonsterAI ai)
         {
-            if (_npcs.TryGetValue(ai, out TestVillager v))
+            if (_npcs.TryGetValue(ai, out Woodcutter v))
             {
                 return v;
             }
@@ -53,13 +59,13 @@ namespace NpcsAlive.Npc
                 _notNpcs.Add(ai);
                 return null;
             }
-            v = new TestVillager(new CreatureBody(ai));
+            v = new Woodcutter(new CreatureBody(ai));
             _npcs.Add(ai, v);
             Jotunn.Logger.LogInfo($"[npc {v.Id}] active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
             return v;
         }
 
-        public void TimedTick(TestVillager v, float dt)
+        public void TimedTick(Woodcutter v, float dt)
         {
             _sw.Start();
             v.FixedTick(dt);
@@ -83,6 +89,8 @@ namespace NpcsAlive.Npc
             _sw.Reset();
 
             ProcessPendingSpawns();
+            Trees.RefreshIfDue();
+            Items.RefreshIfDue();
 
             _pruneTimer += Time.unscaledDeltaTime;
             if (_pruneTimer > 10f)
@@ -162,6 +170,8 @@ namespace NpcsAlive.Npc
                 ZDO zdo = go.GetComponent<ZNetView>().GetZDO();
                 zdo.Set(NpcVars.IsNpc, true);
                 zdo.Set(NpcVars.Home, pos);
+                // Creates the NPC now, so the tool is equipped at spawn rather than on its first AI update.
+                Get(go.GetComponent<MonsterAI>());
                 Jotunn.Logger.LogInfo($"[npc {zdo.m_uid}] spawned at {Anchors.Fmt(pos)}");
                 if (_pendingSpawns.Count == 0)
                 {
@@ -221,9 +231,11 @@ namespace NpcsAlive.Npc
         public string StatsLine()
         {
             int notServerOwned = 0;
+            int carried = 0;
             long me = ZDOMan.GetSessionID();
             foreach (var v in _npcs.Values)
             {
+                carried += v.CarriedCount;
                 if (v.Body.IsValid && v.Body.Zdo.GetOwner() != me)
                 {
                     notServerOwned++;
@@ -234,7 +246,7 @@ namespace NpcsAlive.Npc
             sb.Append($"npcUpdateMs med={Percentile(_npcMsPerFrame, 0.5):0.000} p99={Percentile(_npcMsPerFrame, 0.99):0.000} ");
             sb.Append($"frameMs med={Percentile(_frameMs, 0.5):0.0} p99={Percentile(_frameMs, 0.99):0.0} frames={_frameMs.Count} ");
             sb.Append($"heapMB={System.GC.GetTotalMemory(false) / 1048576.0:0} rssMB={Process.GetCurrentProcess().WorkingSet64 / 1048576.0:0} ");
-            sb.Append($"instances={ZNetScene.instance.m_instances.Count} drops={DropCount} stuck={StuckCount} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
+            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={Trees.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} items={Items.Count} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} stuck={StuckCount} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
             return sb.ToString();
         }
 
@@ -261,7 +273,7 @@ namespace NpcsAlive.Npc
             {
                 return true;
             }
-            TestVillager v = mgr.Get(__instance);
+            Woodcutter v = mgr.Get(__instance);
             if (v == null || !__instance.m_nview.IsOwner())
             {
                 return true;
