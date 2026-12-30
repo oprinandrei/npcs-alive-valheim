@@ -57,6 +57,49 @@ namespace NpcsAlive.Npc
         }
 
         /// <summary>The village whose centre is the anchor point of the zone around <paramref name="anyPoint"/>.</summary>
+        /// <summary>The village of this zone if a builder or na_village has planned it; does not plan one.</summary>
+        public static bool TryGet(Vector3 anyPoint, out VillageProgress v)
+        {
+            Vector3 c = ZoneSystem.GetZonePos(ZoneSystem.GetZone(anyPoint));
+            if (s_villages.TryGetValue(c, out v))
+            {
+                v.RefreshIfDue();
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>2 m cells covered by unbuilt pieces of the plan, filled on refresh.</summary>
+        private readonly HashSet<long> _plot = new HashSet<long>();
+
+        private static long Cell(float x, float z) => ((long)Mathf.FloorToInt(x / 2f) << 32) ^ (uint)Mathf.FloorToInt(z / 2f);
+
+        /// <summary>Whether <paramref name="p"/> is within about 2 m of a piece the village still has to build.</summary>
+        public bool InPlot(Vector3 p) => _plot.Contains(Cell(p.x, p.z));
+
+        /// <summary>World centre of the storage building once its first chest stands, for the stockpile.</summary>
+        public bool StorageCenter(out Vector3 center)
+        {
+            for (int b = 0; b < Plan.Buildings.Count; b++)
+            {
+                if (Plan.Buildings[b].Name != "storage")
+                {
+                    continue;
+                }
+                for (int i = 0; i < Items.Count; i++)
+                {
+                    if (Items[i].Building == b && Items[i].Spec.Prefab == "piece_chest_wood" && _built[i])
+                    {
+                        PlannedBuilding pb = Plan.Buildings[b];
+                        center = new Vector3(pb.X, pb.Y, pb.Z);
+                        return true;
+                    }
+                }
+            }
+            center = Vector3.zero;
+            return false;
+        }
+
         public static VillageProgress For(Vector3 anyPoint)
         {
             Vector3 c = ZoneSystem.GetZonePos(ZoneSystem.GetZone(anyPoint));
@@ -129,13 +172,22 @@ namespace NpcsAlive.Npc
                 }
             }
             BuiltCount = built;
-            // What the rest of the plan still costs, for the gatherers' stock targets.
+            // What the rest of the plan still costs, for the gatherers' stock targets; and where it goes.
             _remaining.Clear();
+            _plot.Clear();
             for (int i = 0; i < Items.Count; i++)
             {
                 if (_built[i] || _failed.Contains(i))
                 {
                     continue;
+                }
+                Vector3 ip = Items[i].Pos;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    for (int dz = -1; dz <= 1; dz++)
+                    {
+                        _plot.Add(Cell(ip.x + dx * 1.5f, ip.z + dz * 1.5f));
+                    }
                 }
                 foreach (KeyValuePair<string, int> kv in Builder.Cost(Items[i].Spec.Prefab))
                 {

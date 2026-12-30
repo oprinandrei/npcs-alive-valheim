@@ -34,6 +34,8 @@ namespace NpcsAlive.Brain
         public float Distance;
         /// <summary>The caller's index for the target; the brain does not read it.</summary>
         public int Ref;
+        /// <summary>The target stands where the village plans to build: worth clearing whatever the stockpile holds.</summary>
+        public bool Clearing;
     }
 
     /// <summary>How much a role likes each job. A role is a set of weights; the brain is the same for all.</summary>
@@ -48,6 +50,8 @@ namespace NpcsAlive.Brain
         public float Deliver = 1f;
         /// <summary>Distance at which a target's score halves, in metres.</summary>
         public float DistanceFalloff = 15f;
+        /// <summary>Multiplies the weight of felling or mining a target that stands on a building plot.</summary>
+        public float Clearing = 3f;
         /// <summary>Dropped items first, then deliver, then tidy, before any scoring (see ChooseDropsFirst).</summary>
         public bool PrioritizeDrops = true;
     }
@@ -82,7 +86,11 @@ namespace NpcsAlive.Brain
                 default: return 0f;
             }
             // Tidying does not gather anything new, so the village's need does not change its value.
-            float need = c.Job == Job.Tidy ? 1f : needs.Need(c.Resource);
+            float need = c.Job == Job.Tidy || c.Clearing ? 1f : needs.Need(c.Resource);
+            if (c.Clearing)
+            {
+                weight *= w.Clearing;
+            }
             float distance = 1f / (1f + Math.Max(0f, c.Distance) / Math.Max(0.1f, w.DistanceFalloff));
             return weight * need * distance;
         }

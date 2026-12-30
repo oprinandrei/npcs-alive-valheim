@@ -227,6 +227,20 @@ namespace NpcsAlive.Npc
             else if (_job != Job.None && _job != Job.Wander && _job != Job.Deliver && Time.time - _jobSince > _timeout
                 && !(working && _hits > 0))
             {
+                // An item it cannot walk right up to (inside a building, behind a wall) but is close to: reach for it.
+                if ((_job == Job.Pickup || _job == Job.Tidy) && _target.Component is ItemDrop near
+                    && WorldScan.FlatSqr(_body.Position, near.transform.position) < 5f * 5f)
+                {
+                    Log($"cannot get right up to {near.name}; reaching for it");
+                    PickUp(near);
+                    bool tidy = _job == Job.Tidy;
+                    EndJob();
+                    if (tidy)
+                    {
+                        Start(Job.Deliver, default, null);
+                    }
+                    return;
+                }
                 // Could not reach the target in time: skip it for a while and choose again.
                 mgr.StuckCount++;
                 if (_target.Component != null)
@@ -273,6 +287,14 @@ namespace NpcsAlive.Npc
             Sense(WorldScan.Kind.Log, Job.ChopLog, pos, work, e => e.MinToolTier <= _axeTier);
             Sense(WorldScan.Kind.Tree, Job.Fell, pos, work, e => e.MinToolTier <= _axeTier);
             Sense(WorldScan.Kind.Rock, Job.Mine, pos, work, e => e.MinToolTier <= _pickaxeTier);
+            // Trees, logs and rocks standing where the village plans to build.
+            if (VillageProgress.TryGet(_home, out VillageProgress village))
+            {
+                float r = Config.VillageRadius.Value + 3f;
+                Sense(WorldScan.Kind.Tree, Job.Fell, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+                Sense(WorldScan.Kind.Log, Job.ChopLog, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+                Sense(WorldScan.Kind.Rock, Job.Mine, pos, r, e => e.MinToolTier <= _pickaxeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+            }
 
             Job job = GathererBrain.Choose(_candidates, CarriedCount, Config.CarryCapacity.Value, this, Weights(), out Candidate best, out float score);
             switch (job)
@@ -293,7 +315,7 @@ namespace NpcsAlive.Npc
                 default:
                     WorldScan.Entry e = _entries[best.Ref];
                     string why = Config.LogActions.Value
-                        ? $"{job} {e.Component.name} ({e.Resource}) at {best.Distance:0.0} m, score {score:0.00}{(Config.LogChoiceDetails.Value ? Alternatives(best) : "")}"
+                        ? $"{job} {e.Component.name} ({e.Resource}) at {best.Distance:0.0} m, score {score:0.00}{(best.Clearing ? ", clearing a building plot" : "")}{(Config.LogChoiceDetails.Value ? Alternatives(best) : "")}"
                         : null;
                     Start(job, e, why);
                     break;
@@ -314,11 +336,11 @@ namespace NpcsAlive.Npc
             return sb.ToString();
         }
 
-        private void Sense(WorldScan.Kind kind, Job job, Vector3 pos, float radius, System.Func<WorldScan.Entry, bool> accept, Vector3? center = null)
+        private void Sense(WorldScan.Kind kind, Job job, Vector3 pos, float radius, System.Func<WorldScan.Entry, bool> accept, Vector3? center = null, bool clearing = false)
         {
             if (WorldScan.FindClosest(kind, pos, center ?? _home, radius, Id, e => !IsSkipped(e.Component) && accept(e), out WorldScan.Entry found, out float d))
             {
-                _candidates.Add(new Candidate { Job = job, Resource = found.Resource, Distance = d, Ref = _entries.Count });
+                _candidates.Add(new Candidate { Job = job, Resource = found.Resource, Distance = d, Ref = _entries.Count, Clearing = clearing });
                 _entries.Add(found);
             }
         }
@@ -341,6 +363,7 @@ namespace NpcsAlive.Npc
                     Mine = Config.WeightMine.Value,
                     Deliver = Config.WeightDeliver.Value,
                     DistanceFalloff = Config.DistanceFalloff.Value,
+                    Clearing = Config.WeightClearing.Value,
                     PrioritizeDrops = Config.PrioritizeDrops.Value,
                 };
             }

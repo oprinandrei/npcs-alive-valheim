@@ -35,6 +35,19 @@ namespace NpcsAlive.Npc
                     list.Add(c);
                 }
             }
+            // Once the village's storage house has chests, they belong to the stockpile too.
+            if (VillageProgress.TryGet(point, out VillageProgress v) && v.StorageCenter(out Vector3 storage)
+                && WorldScan.FlatSqr(storage, point) > 1f)
+            {
+                float sr = 6f * 6f;
+                foreach (Container c in WorldScan.Chests)
+                {
+                    if (c != null && WorldScan.FlatSqr(c.transform.position, storage) <= sr && WorldScan.FlatSqr(c.transform.position, point) > r)
+                    {
+                        list.Add(c);
+                    }
+                }
+            }
             s_chestCache[point] = (Time.time, list);
             return list;
         }
