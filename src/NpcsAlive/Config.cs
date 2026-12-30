@@ -6,48 +6,106 @@ namespace NpcsAlive
     internal static class Config
     {
         public static ConfigEntry<string> BodyPrefab;
-        public static ConfigEntry<string> ToolPrefab;
-        public static ConfigEntry<float> TreeSearchRadius;
-        public static ConfigEntry<float> ChopRange;
-        public static ConfigEntry<float> ChopIntervalSeconds;
-        public static ConfigEntry<float> TargetRetrySeconds;
-        public static ConfigEntry<bool> IgnoreImpactDamage;
-        public static ConfigEntry<string> PickupItems;
-        public static ConfigEntry<float> PickupSearchRadius;
-        public static ConfigEntry<float> PickupRange;
-        public static ConfigEntry<int> CarryCapacity;
-        public static ConfigEntry<float> StockpileRadius;
         public static ConfigEntry<float> WanderRadius;
         public static ConfigEntry<float> DecisionIntervalMin;
         public static ConfigEntry<float> DecisionIntervalMax;
         public static ConfigEntry<float> MoveTimeoutSeconds;
+        public static ConfigEntry<float> RunDistance;
+
+        public static ConfigEntry<string> AxePrefab;
+        public static ConfigEntry<string> PickaxePrefab;
+        public static ConfigEntry<float> WorkRadius;
+        public static ConfigEntry<float> ChopRange;
+        public static ConfigEntry<float> MineRange;
+        public static ConfigEntry<float> HitIntervalSeconds;
+        public static ConfigEntry<int> MineHitsPerVisit;
+        public static ConfigEntry<float> TargetRetrySeconds;
+        public static ConfigEntry<bool> IgnoreImpactDamage;
+        public static ConfigEntry<string> PickablePrefabs;
+        public static ConfigEntry<string> MineDrops;
+
+        public static ConfigEntry<float> WeightPickup;
+        public static ConfigEntry<float> WeightTidy;
+        public static ConfigEntry<float> WeightPick;
+        public static ConfigEntry<float> WeightChopLog;
+        public static ConfigEntry<float> WeightFell;
+        public static ConfigEntry<float> WeightMine;
+        public static ConfigEntry<float> WeightDeliver;
+        public static ConfigEntry<float> DistanceFalloff;
+        public static ConfigEntry<bool> PrioritizeDrops;
+
+        public static ConfigEntry<string> PickupItems;
+        public static ConfigEntry<string> PickupItemTypes;
+        public static ConfigEntry<float> PickupRange;
+        public static ConfigEntry<int> CarryCapacity;
+
+        public static ConfigEntry<string> ChestPrefab;
+        public static ConfigEntry<bool> AutoPlaceChest;
+        public static ConfigEntry<int> MaxChests;
+        public static ConfigEntry<float> StockpileRadius;
+        public static ConfigEntry<float> ChestRange;
+        public static ConfigEntry<string> StockTargets;
+        public static ConfigEntry<int> DefaultStockTarget;
+
         public static ConfigEntry<float> StatsLogIntervalSeconds;
         public static ConfigEntry<bool> LogActions;
+        public static ConfigEntry<bool> LogChoiceDetails;
         public static ConfigEntry<int> MaxSpawnPerCommand;
         public static ConfigEntry<bool> RequireAdmin;
 
         public static void Bind(ConfigFile f)
         {
-            BodyPrefab = f.Bind("Test NPC", "BodyPrefab", "Skeleton", "Vanilla creature prefab used as the NPC body.");
-            ToolPrefab = f.Bind("Woodcutter", "ToolPrefab", "AxeStone", "Item prefab put in each NPC's hands; its damage and tool tier are used for chopping.");
-            TreeSearchRadius = f.Bind("Woodcutter", "TreeSearchRadius", 60f, "How far from itself an NPC looks for a tree or log, in metres.");
-            ChopRange = f.Bind("Woodcutter", "ChopRange", 2.5f, "Distance from the tree's centre at which the NPC stops and chops, in metres.");
-            ChopIntervalSeconds = f.Bind("Woodcutter", "ChopIntervalSeconds", 1.5f, "Seconds between hits.");
-            TargetRetrySeconds = f.Bind("Woodcutter", "TargetRetrySeconds", 120f, "How long a tree the NPC could not reach is skipped, in seconds.");
-            IgnoreImpactDamage = f.Bind("Woodcutter", "IgnoreImpactDamage", true,
+            BodyPrefab = f.Bind("NPC", "BodyPrefab", "Skeleton", "Vanilla creature prefab used as the NPC body.");
+            WanderRadius = f.Bind("NPC", "WanderRadius", 10f, "How far from home the NPC walks when it has nothing to do, in metres.");
+            DecisionIntervalMin = f.Bind("NPC", "DecisionIntervalMin", 1f, "Shortest time between decisions, in seconds.");
+            DecisionIntervalMax = f.Bind("NPC", "DecisionIntervalMax", 2f, "Longest time between decisions, in seconds.");
+            RunDistance = f.Bind("NPC", "RunDistance", 4f, "NPCs run when the target is farther than this, in metres, and walk the rest. A large value makes them walk everywhere.");
+            MoveTimeoutSeconds = f.Bind("NPC", "MoveTimeoutSeconds", 20f, "A walk taking longer than this plus one second per metre counts as stuck; the NPC picks another target.");
+
+            AxePrefab = f.Bind("Gatherer", "AxePrefab", "AxeStone", "Axe each gatherer holds for trees and logs; its damage and tool tier are used.");
+            PickaxePrefab = f.Bind("Gatherer", "PickaxePrefab", "PickaxeAntler", "Pickaxe each gatherer holds for rocks.");
+            WorkRadius = f.Bind("Gatherer", "WorkRadius", 60f, "Gatherers work on targets within this distance of their home anchor, in metres.");
+            ChopRange = f.Bind("Gatherer", "ChopRange", 2.5f, "Distance from a tree's centre at which the NPC stops and chops, in metres.");
+            MineRange = f.Bind("Gatherer", "MineRange", 1.8f, "Distance from a rock's surface at which the NPC stops and mines, in metres.");
+            HitIntervalSeconds = f.Bind("Gatherer", "HitIntervalSeconds", 1.5f, "Seconds between axe or pickaxe hits.");
+            MineHitsPerVisit = f.Bind("Gatherer", "MineHitsPerVisit", 8, "Hits on a rock before the NPC chooses again, so it picks up the stone that fell.");
+            TargetRetrySeconds = f.Bind("Gatherer", "TargetRetrySeconds", 120f, "How long a target the NPC could not reach is skipped, in seconds.");
+            IgnoreImpactDamage = f.Bind("Gatherer", "IgnoreImpactDamage", true,
                 "NPCs take no damage from falling trees (hit type Tree) or rolling logs (Impact), which otherwise kill the NPC that cut them.");
-            PickupItems = f.Bind("Carrying", "PickupItems", "Wood,FineWood,RoundLog", "Comma-separated item prefabs NPCs pick up and carry to the stockpile.");
-            PickupSearchRadius = f.Bind("Carrying", "PickupSearchRadius", 20f,
-                "How far from itself an NPC looks for items to pick up and for logs to finish before felling a new tree, in metres.");
+            PickablePrefabs = f.Bind("Gatherer", "PickablePrefabs", "Pickable_Stone,Pickable_Flint,Pickable_Branch",
+                "Ground pickables gatherers take. Only kinds that do not respawn are taken.");
+            MineDrops = f.Bind("Gatherer", "MineDrops", "Stone,Flint", "Rocks are mined only if they drop one of these items.");
+
+            WeightPickup = f.Bind("Gatherer weights", "Pickup", 1f, "How much gatherers like picking up loose items in the work area.");
+            WeightTidy = f.Bind("Gatherer weights", "Tidy", 0.6f, "Moving loose items lying at the stockpile into a chest.");
+            WeightPick = f.Bind("Gatherer weights", "Pick", 0.8f, "Taking stone, flint and branches from the ground.");
+            WeightChopLog = f.Bind("Gatherer weights", "ChopLog", 0.9f, "Cutting a fallen log.");
+            WeightFell = f.Bind("Gatherer weights", "Fell", 0.5f, "Felling a standing tree.");
+            WeightMine = f.Bind("Gatherer weights", "Mine", 0.4f, "Mining a rock.");
+            WeightDeliver = f.Bind("Gatherer weights", "Deliver", 1f, "Delivering, multiplied by how full the NPC is; always chosen when full.");
+            PrioritizeDrops = f.Bind("Gatherer weights", "PrioritizeDrops", true,
+                "Before any scoring: pick up every dropped item in the work area, take it to the chests, then move items lying at the stockpile into chests. Only then fell, cut or mine. Off: everything is scored by the weights.");
+            DistanceFalloff = f.Bind("Gatherer weights", "DistanceFalloff", 15f, "Distance at which a target's score halves, in metres.");
+
+            PickupItems = f.Bind("Carrying", "PickupItems", "Wood,FineWood,RoundLog,Stone,Flint,Resin",
+                "Item prefabs NPCs always pick up and carry to the stockpile, whatever their type.");
+            PickupItemTypes = f.Bind("Carrying", "PickupItemTypes", "Material,Consumable,Trophy",
+                "Dropped items of these types are picked up too, so any dropped resource is fetched. Equipment is left out by default: carried items keep only their name and count, not quality or wear.");
             PickupRange = f.Bind("Carrying", "PickupRange", 1.5f, "Distance at which the NPC picks an item up, in metres.");
             CarryCapacity = f.Bind("Carrying", "CarryCapacity", 50, "Items an NPC carries before it walks to the stockpile.");
-            StockpileRadius = f.Bind("Carrying", "StockpileRadius", 5f,
-                "Radius around the anchor point where NPCs drop their wood; items inside it are not picked up again.");
-            WanderRadius = f.Bind("Test NPC", "WanderRadius", 10f, "How far from home the NPC walks when there is no tree, in metres.");
-            DecisionIntervalMin = f.Bind("Test NPC", "DecisionIntervalMin", 1f, "Shortest time between decisions, in seconds.");
-            DecisionIntervalMax = f.Bind("Test NPC", "DecisionIntervalMax", 2f, "Longest time between decisions, in seconds.");
-            MoveTimeoutSeconds = f.Bind("Test NPC", "MoveTimeoutSeconds", 20f, "A walk taking longer counts as stuck; the NPC picks another target.");
-            LogActions = f.Bind("Logging", "LogActions", true, "Log NPC actions: targets, felled trees, cut logs, stuck walks.");
+
+            ChestPrefab = f.Bind("Stockpile", "ChestPrefab", "piece_chest_wood", "Vanilla chest the stockpile uses and places.");
+            AutoPlaceChest = f.Bind("Stockpile", "AutoPlaceChest", true, "The server places a chest at the anchor when none there has room.");
+            MaxChests = f.Bind("Stockpile", "MaxChests", 4, "Most chests the server places at one anchor; after that, items go on the ground.");
+            StockpileRadius = f.Bind("Stockpile", "StockpileRadius", 5f, "Radius around the anchor point that counts as the stockpile, in metres.");
+            ChestRange = f.Bind("Stockpile", "ChestRange", 2f, "Distance from a chest at which the NPC puts items in, in metres.");
+            StockTargets = f.Bind("Stockpile", "StockTargets", "Wood:200,Stone:100,Flint:30",
+                "How much of each item a stockpile aims for. The closer to it, the less gatherers want that item.");
+            DefaultStockTarget = f.Bind("Stockpile", "DefaultStockTarget", 50, "Target for items not in StockTargets.");
+
+            LogActions = f.Bind("Logging", "LogActions", true, "Log NPC actions: choices with scores, felled trees, mined rocks, deliveries, stuck walks.");
+            LogChoiceDetails = f.Bind("Logging", "LogChoiceDetails", false,
+                "Add every other option's score to each choice in the log, to see why an NPC chose what it did. Costs time with many NPCs.");
             StatsLogIntervalSeconds = f.Bind("Logging", "StatsLogIntervalSeconds", 60f, "How often the server logs NPC timing and memory.");
             MaxSpawnPerCommand = f.Bind("Commands", "MaxSpawnPerCommand", 50, "Upper limit for na_spawn.");
             RequireAdmin = f.Bind("Commands", "RequireAdmin", false,

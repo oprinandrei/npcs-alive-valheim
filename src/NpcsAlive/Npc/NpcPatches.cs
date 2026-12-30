@@ -63,7 +63,7 @@ namespace NpcsAlive.Npc
             if (view != null && view.IsOwner() && NpcCheck.IsNpc(view))
             {
                 NpcManager.Instance.Deaths++;
-                Jotunn.Logger.LogWarning($"[npc {view.GetZDO().m_uid}] died at {Simulation.Anchors.Fmt(__instance.transform.position)}");
+                Jotunn.Logger.LogWarning($"[npc {view.GetZDO().m_uid} {view.GetZDO().GetString(NpcVars.Name, "")}] died at {Simulation.Anchors.Fmt(__instance.transform.position)}");
             }
         }
     }

@@ -11,10 +11,11 @@ Requirements:
 
 | Command | Description |
 | --- | --- |
-| `na_spawn [n]` | Spawns `n` woodcutter NPCs, each holding a stone axe. They fell a tree, cut its logs, pick up the wood and carry it to the anchor point, then start again (default 1, at most `MaxSpawnPerCommand`, default 50) around your position. Your zone becomes an anchor, which the server keeps loaded and simulates even when no player is near. NPCs appear once the anchor area has loaded on the server, after a few seconds. |
+| `na_spawn [n]` | Spawns `n` gatherer NPCs, each with a unique Norwegian name shown above its head (first and family name, or a first name only for about a quarter), (default 1, at most `MaxSpawnPerCommand`, default 50) around your position, each with a stone axe and an antler pickaxe. Within `WorkRadius` (60 m) of their anchor they pick up loose resources, take stone, flint and branches from the ground, fell trees, cut logs and mine rocks, and carry everything to chests at the anchor point. Dropped items come first: they pick up every dropped resource, food or trophy in the work area (`PickupItems`, `PickupItemTypes`), take them to the chests, and move items lying at the anchor into a chest, before felling, cutting or mining anything new (`PrioritizeDrops`). Otherwise each choice is scored: job weight × how much the stockpile still needs that item (`StockTargets`) × distance; the log shows the score of each choice. Your zone becomes an anchor, which the server keeps loaded and simulates even when no player is near. NPCs appear once the anchor area has loaded on the server, after a few seconds. |
 | `na_stats` | One line of server statistics; see below. The server also logs it every `StatsLogIntervalSeconds` (default 60) as `[stats]`. |
 | `na_anchors` | Lists every anchor and your distance to it. |
-| `na_clear` | Deletes all NPCs, loaded or not, and all anchors. Wood and logs they left stay. |
+| `na_clear` | Deletes all NPCs, loaded or not, and all anchors. Chests, items and logs they left stay. |
+| `na_watch` | Debug camera: follows an NPC, wherever it is. Left and right arrow, or left and right mouse click, switch to the previous and next NPC (the top left shows its name, and which of how many). Your character takes no input meanwhile, so clicks do not attack. Move the mouse to look around the NPC; the mouse wheel, or up and down arrow, zooms in and out (2 to 60 m). `na_watch` again stops. Meanwhile your game loads the area around the NPC instead of around you, and your character is frozen in place; it is released once the ground under it has loaded again. Runs on your game; the server only sends the NPC list, once a second. |
 
 ## `na_stats` fields
 
@@ -28,15 +29,21 @@ Requirements:
 | `frames` | Frames measured since the last stats line |
 | `heapMB`, `rssMB` | Managed heap and whole-process memory |
 | `instances` | Game objects the server has created |
-| `trees` | Trees and logs loaded on the server, the NPCs' possible targets |
-| `hits` | Axe hits by NPCs since the server started |
+| `trees`, `logs`, `rocks`, `pickables` | Standing trees, fallen logs, rocks that drop a `MineDrops` item, and `PickablePrefabs` on the ground, loaded on the server: the gatherers' possible targets |
+| `items` | Dropped items NPCs fetch (`PickupItems` or of a `PickupItemTypes` type) loaded on the server, including those at the stockpiles |
+| `chests` | `ChestPrefab` chests loaded on the server, anywhere |
+| `hits` | Axe and pickaxe hits by NPCs since the server started |
 | `felled` | Standing trees NPCs cut down (each leaves a log) |
 | `logsCut` | Logs NPCs cut up (each leaves wood or smaller logs) |
-| `items` | Loose items of the `PickupItems` kinds loaded on the server, including the stockpiles |
-| `picked` | Items NPCs picked up since the server started |
+| `mined` | Rocks or rock parts NPCs broke |
+| `taken` | Ground pickables (stone, flint, branches) NPCs took |
+| `picked` | Loose items NPCs picked up since the server started |
 | `carried` | Items the loaded NPCs carry right now |
-| `delivered` | Items NPCs dropped at their stockpile since the server started |
-| `stuck` | Walks to a tree or item that timed out; that target is skipped for `TargetRetrySeconds` |
+| `delivered` | Items NPCs brought to their stockpile since the server started |
+| `inChests` | Of those, items that went into a chest; the rest went on the ground because no chest had room |
+| `chestsPlaced` | Chests the server placed at anchors (`AutoPlaceChest`, at most `MaxChests` per anchor) |
+| `jobs` | What the loaded NPCs are doing right now, as `Job:count` |
+| `stuck` | Walks to a target that timed out; that target is skipped for `TargetRetrySeconds` |
 | `deaths` | NPCs that died since the server started; the log has a `died` line and the hits before it |
 | `impactsIgnored` | Hits from falling trees or rolling logs ignored because `IgnoreImpactDamage` is on |
 | `pathFails` | Steps where pathfinding found no path and the NPC walked straight |
@@ -47,7 +54,7 @@ Requirements:
 Server log lines from the mod:
 
 ```
-docker compose exec valheim grep -E "\[npc|\[anchor|\[stats|\[cmd|Exception" /opt/valheim/bepinex/BepInEx/LogOutput.log
+docker compose exec valheim grep -E "\[npc|\[anchor|\[stockpile|\[stats|\[cmd|Exception" /opt/valheim/bepinex/BepInEx/LogOutput.log
 ```
 
-`[cmd]` is a command received, `[anchor]` an anchor added or loaded, `[npc ...]` an NPC spawned, loaded, choosing a tree, felling it, cutting a log, picking up or delivering wood, or stuck, and a `owner changed` warning means a player took over an NPC.
+`[cmd]` is a command received, `[anchor]` an anchor added or loaded, `[stockpile]` a chest placed, `[npc <id> <name>]` an NPC spawned or loaded, a choice with its score (and the other options' scores when `LogChoiceDetails` is on), a felled tree, cut log or mined rock, an item picked up or taken, a delivery, or a stuck walk, and a `owner changed` warning means a player took over an NPC.

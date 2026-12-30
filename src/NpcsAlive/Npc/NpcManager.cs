@@ -15,12 +15,15 @@ namespace NpcsAlive.Npc
     {
         public static NpcManager Instance { get; private set; }
 
-        private readonly Dictionary<MonsterAI, Woodcutter> _npcs = new Dictionary<MonsterAI, Woodcutter>();
+        private readonly Dictionary<MonsterAI, Gatherer> _npcs = new Dictionary<MonsterAI, Gatherer>();
         private readonly HashSet<MonsterAI> _notNpcs = new HashSet<MonsterAI>();
         private readonly List<(Vector3 pos, long requester)> _pendingSpawns = new List<(Vector3, long)>();
         private readonly Stopwatch _sw = new Stopwatch();
         private readonly List<double> _npcMsPerFrame = new List<double>();
         private readonly List<double> _frameMs = new List<double>();
+        /// <summary>Names of all saved NPCs, so new ones get a different one.</summary>
+        private readonly HashSet<string> _names = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+        private readonly System.Random _nameRng = new System.Random();
         private bool _scanned;
         private float _statsTimer;
         private float _pruneTimer;
@@ -33,6 +36,24 @@ namespace NpcsAlive.Npc
         public long ItemsPicked;
         public long ItemsDelivered;
         public long ImpactsIgnored;
+        public long RocksMined;
+        public long PickablesTaken;
+        public long ItemsInChests;
+        public long ChestsPlaced;
+
+        private Dictionary<string, int> _stockTargets;
+        private string _stockTargetsConfig;
+
+        /// <summary>How many of a resource a stockpile aims to hold (StockTargets, else DefaultStockTarget).</summary>
+        public int StockTarget(string resource)
+        {
+            if (_stockTargetsConfig != Config.StockTargets.Value)
+            {
+                _stockTargetsConfig = Config.StockTargets.Value;
+                _stockTargets = Brain.GathererBrain.ParseTargets(_stockTargetsConfig);
+            }
+            return _stockTargets.TryGetValue(resource, out int n) ? n : Config.DefaultStockTarget.Value;
+        }
 
         public int Count => _npcs.Count;
 
@@ -44,9 +65,9 @@ namespace NpcsAlive.Npc
         private static bool IsServer => ZNet.instance != null && ZNet.instance.IsServer();
 
         /// <summary>The NPC behind <paramref name="ai"/>, or null for ordinary creatures and on clients.</summary>
-        public Woodcutter Get(MonsterAI ai)
+        public Gatherer Get(MonsterAI ai)
         {
-            if (_npcs.TryGetValue(ai, out Woodcutter v))
+            if (_npcs.TryGetValue(ai, out Gatherer v))
             {
                 return v;
             }
@@ -59,13 +80,14 @@ namespace NpcsAlive.Npc
                 _notNpcs.Add(ai);
                 return null;
             }
-            v = new Woodcutter(new CreatureBody(ai));
+            EnsureName(ai.m_nview.GetZDO());
+            v = new Gatherer(new CreatureBody(ai));
             _npcs.Add(ai, v);
-            Jotunn.Logger.LogInfo($"[npc {v.Id}] active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
+            Jotunn.Logger.LogInfo($"[npc {v.Id} {v.Name}] active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
             return v;
         }
 
-        public void TimedTick(Woodcutter v, float dt)
+        public void TimedTick(Gatherer v, float dt)
         {
             _sw.Start();
             v.FixedTick(dt);
@@ -89,8 +111,7 @@ namespace NpcsAlive.Npc
             _sw.Reset();
 
             ProcessPendingSpawns();
-            Trees.RefreshIfDue();
-            Items.RefreshIfDue();
+            WorldScan.RefreshIfDue();
 
             _pruneTimer += Time.unscaledDeltaTime;
             if (_pruneTimer > 10f)
@@ -116,11 +137,16 @@ namespace NpcsAlive.Npc
             {
                 found++;
                 Anchors.Add(zdo.GetVec3(NpcVars.Home, zdo.GetPosition()));
+                string name = zdo.GetString(NpcVars.Name, "");
+                if (name.Length > 0)
+                {
+                    _names.Add(name);
+                }
             }
             Jotunn.Logger.LogInfo($"[npc] restored {found} saved NPCs; anchors={Anchors.Points.Count}");
         }
 
-        private static List<ZDO> FindNpcZdos()
+        internal static List<ZDO> FindNpcZdos()
         {
             int hash = Config.BodyPrefab.Value.GetStableHashCode();
             var list = new List<ZDO>();
@@ -170,13 +196,33 @@ namespace NpcsAlive.Npc
                 ZDO zdo = go.GetComponent<ZNetView>().GetZDO();
                 zdo.Set(NpcVars.IsNpc, true);
                 zdo.Set(NpcVars.Home, pos);
+                zdo.Set(NpcVars.Role, Gatherer.RoleName);
                 // Creates the NPC now, so the tool is equipped at spawn rather than on its first AI update.
                 Get(go.GetComponent<MonsterAI>());
-                Jotunn.Logger.LogInfo($"[npc {zdo.m_uid}] spawned at {Anchors.Fmt(pos)}");
+                Jotunn.Logger.LogInfo($"[npc {zdo.m_uid} {zdo.GetString(NpcVars.Name, "")}] spawned at {Anchors.Fmt(pos)}");
                 if (_pendingSpawns.Count == 0)
                 {
                     Commands.Reply(requester, $"Spawned; NPCs now {CountAll()}");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Gives an NPC a unique Norwegian name if it has none (new, or saved before names existed). The name is
+        /// also the vanilla hover name, so every player sees it above the NPC, even without the mod.
+        /// </summary>
+        private void EnsureName(ZDO zdo)
+        {
+            string name = zdo.GetString(NpcVars.Name, "");
+            if (name.Length == 0)
+            {
+                name = Village.NorwegianNames.Generate(_nameRng, _names);
+                zdo.Set(NpcVars.Name, name);
+            }
+            _names.Add(name);
+            if (zdo.GetString(ZDOVars.s_overrideHoverName, "") != name)
+            {
+                zdo.Set(ZDOVars.s_overrideHoverName, name);
             }
         }
 
@@ -204,6 +250,7 @@ namespace NpcsAlive.Npc
             _npcs.Clear();
             _notNpcs.Clear();
             Anchors.Clear();
+            _names.Clear();
             return zdos.Count;
         }
 
@@ -219,6 +266,10 @@ namespace NpcsAlive.Npc
             }
             foreach (MonsterAI ai in dead)
             {
+                if (_npcs.TryGetValue(ai, out Gatherer g))
+                {
+                    WorldScan.ReleaseAll(g.Id);
+                }
                 _npcs.Remove(ai);
             }
             _notNpcs.RemoveWhere(ai => ai == null);
@@ -246,8 +297,26 @@ namespace NpcsAlive.Npc
             sb.Append($"npcUpdateMs med={Percentile(_npcMsPerFrame, 0.5):0.000} p99={Percentile(_npcMsPerFrame, 0.99):0.000} ");
             sb.Append($"frameMs med={Percentile(_frameMs, 0.5):0.0} p99={Percentile(_frameMs, 0.99):0.0} frames={_frameMs.Count} ");
             sb.Append($"heapMB={System.GC.GetTotalMemory(false) / 1048576.0:0} rssMB={Process.GetCurrentProcess().WorkingSet64 / 1048576.0:0} ");
-            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={Trees.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} items={Items.Count} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} stuck={StuckCount} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
+            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={WorldScan.Count(WorldScan.Kind.Tree)} logs={WorldScan.Count(WorldScan.Kind.Log)} rocks={WorldScan.Count(WorldScan.Kind.Rock)} pickables={WorldScan.Count(WorldScan.Kind.Pickable)} items={WorldScan.Count(WorldScan.Kind.Item)} chests={WorldScan.Chests.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} mined={RocksMined} taken={PickablesTaken} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} inChests={ItemsInChests} chestsPlaced={ChestsPlaced} jobs={JobCounts()} stuck={StuckCount} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
             return sb.ToString();
+        }
+
+        /// <summary>What the loaded NPCs are doing, as "Fell:2/Mine:1".</summary>
+        private string JobCounts()
+        {
+            var counts = new SortedDictionary<string, int>();
+            foreach (Gatherer g in _npcs.Values)
+            {
+                string k = g.CurrentJob.ToString();
+                counts.TryGetValue(k, out int n);
+                counts[k] = n + 1;
+            }
+            var sb = new StringBuilder();
+            foreach (var kv in counts)
+            {
+                sb.Append(sb.Length > 0 ? "/" : "").Append(kv.Key).Append(':').Append(kv.Value);
+            }
+            return sb.Length > 0 ? sb.ToString() : "-";
         }
 
         private static double Percentile(List<double> values, double p)
@@ -273,7 +342,7 @@ namespace NpcsAlive.Npc
             {
                 return true;
             }
-            Woodcutter v = mgr.Get(__instance);
+            Gatherer v = mgr.Get(__instance);
             if (v == null || !__instance.m_nview.IsOwner())
             {
                 return true;

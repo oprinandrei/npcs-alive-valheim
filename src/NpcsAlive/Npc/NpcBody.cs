@@ -18,7 +18,7 @@ namespace NpcsAlive.Npc
         /// <summary>The equipped tool, or null.</summary>
         ItemDrop.ItemData Tool { get; }
 
-        /// <summary>Puts an item from its prefab name in the body's hands, replacing what it held.</summary>
+        /// <summary>Puts an item from its prefab name in the body's hands, replacing what it held; the old one stays in the inventory.</summary>
         bool Equip(string itemPrefab);
 
         /// <summary>Steps towards <paramref name="target"/>; call every fixed update. Returns true when within <paramref name="range"/>.</summary>
@@ -61,9 +61,30 @@ namespace NpcsAlive.Npc
             {
                 return true;
             }
-            _humanoid.UnequipAllItems();
-            ItemDrop.ItemData item = _humanoid.GetInventory().AddItem(itemPrefab, 1, 1, 0, 0L, "", false);
-            return item != null && _humanoid.EquipItem(item);
+            // Reuse the copy already in the inventory, so switching tools does not pile up new ones.
+            Inventory inv = _humanoid.GetInventory();
+            ItemDrop.ItemData item = null;
+            foreach (ItemDrop.ItemData it in inv.GetAllItems())
+            {
+                if (it.m_dropPrefab != null && it.m_dropPrefab.name == itemPrefab)
+                {
+                    item = it;
+                    break;
+                }
+            }
+            if (item == null)
+            {
+                item = inv.AddItem(itemPrefab, 1, 1, 0, 0L, "", false);
+            }
+            if (item == null)
+            {
+                return false;
+            }
+            if (current != null)
+            {
+                _humanoid.UnequipItem(current, false);
+            }
+            return _humanoid.EquipItem(item);
         }
 
         public bool MoveTo(float dt, Vector3 target, float range)
@@ -75,12 +96,14 @@ namespace NpcsAlive.Npc
                 _ai.StopMoving();
                 return true;
             }
-            _ai.MoveTo(dt, target, range, false);
+            // Run to far targets, walk the last metres so the body does not overshoot.
+            bool run = delta.magnitude > range + Config.RunDistance.Value;
+            _ai.MoveTo(dt, target, range, run);
             if (!_ai.m_lastFindPathResult)
             {
                 // No navmesh path yet (tiles are built on demand, so the first requests fail): walk straight.
                 PathFailures++;
-                _ai.MoveTowards(delta.normalized, false);
+                _ai.MoveTowards(delta.normalized, run);
             }
             return false;
         }
