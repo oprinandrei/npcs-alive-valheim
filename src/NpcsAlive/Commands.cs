@@ -37,13 +37,46 @@ namespace NpcsAlive
                 Jotunn.Logger.LogInfo("[cmd] " + text);
                 return;
             }
+            Jotunn.Logger.LogInfo($"[cmd] reply to {target}: {text.Length} chars");
             ZRoutedRpc.instance.InvokeRoutedRPC(target, ReplyRpc, text);
         }
 
         private static void OnReply(long sender, string text)
         {
-            Console.instance?.Print("[NPCs Alive] " + text);
-            Jotunn.Logger.LogInfo("[reply] " + text);
+            // Logged before printing, so the log shows how far a reply got if printing fails.
+            Jotunn.Logger.LogInfo($"[reply] received {text.Length} chars: {text}");
+            if (Console.instance == null)
+            {
+                return;
+            }
+            // Short lines: one long line is the only difference between na_stats and the other replies.
+            foreach (string line in Wrap(text, 80))
+            {
+                Console.instance.Print("[NPCs Alive] " + line);
+            }
+            Jotunn.Logger.LogInfo("[reply] printed");
+        }
+
+        private static IEnumerable<string> Wrap(string text, int width)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (string word in text.Split(' '))
+            {
+                if (sb.Length > 0 && sb.Length + 1 + word.Length > width)
+                {
+                    yield return sb.ToString();
+                    sb.Clear();
+                }
+                if (sb.Length > 0)
+                {
+                    sb.Append(' ');
+                }
+                sb.Append(word);
+            }
+            if (sb.Length > 0)
+            {
+                yield return sb.ToString();
+            }
         }
 
         private static void OnCommand(long sender, string line, Vector3 pos)
@@ -114,6 +147,7 @@ namespace NpcsAlive
                     return;
                 }
                 string line = args.Length == 0 ? _name : _name + " " + string.Join(" ", args);
+                Jotunn.Logger.LogInfo($"[cmd] sending {line}");
                 ZRoutedRpc.instance.InvokeRoutedRPC(CmdRpc, line, Player.m_localPlayer.transform.position);
             }
         }
