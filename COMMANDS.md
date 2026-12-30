@@ -15,6 +15,9 @@ Requirements:
 | `na_stats` | One line of server statistics; see below. The server also logs it every `StatsLogIntervalSeconds` (default 60) as `[stats]`. |
 | `na_anchors` | Lists every anchor and your distance to it. |
 | `na_clear` | Deletes all NPCs, loaded or not, and all anchors. Chests, items and logs they left stay. |
+| `na_village preview [count]` | Debug, for the builder milestone: generates `count` random houses (1–10, default 4) and places them all at once, for free, in a row starting 8 m east of you, 4–16 m apart. Houses differ in size (2–6 by 2 or 4 modules of 2 m), roof (steep 45° planks, low 26° planks, turf, or a single-slope shed), walls (planks or round logs), door position, furniture, a fenced yard and torches. Floors sit on the highest ground, with poles down to lower ground. The server log gives each house's style and, after 10 and 30 seconds, how many pieces still stand and which broke (`[village]`). |
+| `na_village preview stairs` | Debug: four stairs in a row going east, turned 0°, 90°, 180° and 270°, each with a wall to its north standing for the house and 1 to 4 torches to tell them apart. Used to find which turn climbs up to a door. |
+| `na_village preview clear` | Removes every preview piece, loaded or not. |
 | `na_watch` | Debug camera: follows an NPC, wherever it is. Left and right arrow, or left and right mouse click, switch to the previous and next NPC (the top left shows its name, and which of how many). Your character takes no input meanwhile, so clicks do not attack. Move the mouse to look around the NPC; the mouse wheel, or up and down arrow, zooms in and out (2 to 60 m). `na_watch` again stops. Meanwhile your game loads the area around the NPC instead of around you, and your character is frozen in place; it is released once the ground under it has loaded again. Runs on your game; the server only sends the NPC list, once a second. |
 
 ## `na_stats` fields

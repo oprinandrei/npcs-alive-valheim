@@ -112,6 +112,7 @@ namespace NpcsAlive.Npc
 
             ProcessPendingSpawns();
             WorldScan.RefreshIfDue();
+            VillageBuild.Tick();
 
             _pruneTimer += Time.unscaledDeltaTime;
             if (_pruneTimer > 10f)

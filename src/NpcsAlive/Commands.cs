@@ -21,6 +21,8 @@ namespace NpcsAlive
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_spawn", "na_spawn [n] - spawn n test NPCs here (default 1); this zone becomes an anchor"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_stats", "na_stats - NPC count, update time and memory on the server"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_clear", "na_clear - delete all test NPCs and anchors"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_village",
+                "na_village preview [count] | preview clear - debug: place a row of random generated houses east of you at once, for free; or remove all previews"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_anchors", "na_anchors - list anchors and your distance to each"));
         }
 
@@ -113,6 +115,30 @@ namespace NpcsAlive
                     break;
                 case "na_clear":
                     Reply(sender, $"Deleted {mgr.ClearAll()} NPCs and all anchors.");
+                    break;
+                case "na_village":
+                    if (args.Length >= 3 && args[1] == "preview" && args[2] == "clear")
+                    {
+                        Reply(sender, $"Removed {VillageBuild.ClearPreview()} preview pieces.");
+                    }
+                    else if (args.Length >= 3 && args[1] == "preview" && args[2] == "stairs")
+                    {
+                        Reply(sender, VillageBuild.PreviewStairs(pos));
+                    }
+                    else if (args.Length >= 2 && args[1] == "preview")
+                    {
+                        int count = 4;
+                        if (args.Length > 2 && !int.TryParse(args[2], out count))
+                        {
+                            Reply(sender, "Usage: na_village preview [count 1-10] | na_village preview clear");
+                            return;
+                        }
+                        Reply(sender, VillageBuild.PreviewHouses(pos, Mathf.Clamp(count, 1, 10)));
+                    }
+                    else
+                    {
+                        Reply(sender, "Usage: na_village preview [count 1-10] | na_village preview clear");
+                    }
                     break;
                 case "na_anchors":
                     var lines = new List<string>();
