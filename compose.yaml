@@ -1,0 +1,63 @@
+# Local dedicated server for testing the mod. See "Test server" in README.md.
+name: npcs-alive
+
+services:
+  valheim:
+    image: ghcr.io/community-valheim-tools/valheim-server
+    ports:
+      # Reachable from this computer only, unless SERVER_BIND is changed in .env.
+      - "${SERVER_BIND:-127.0.0.1}:2456-2457:2456-2457/udp"
+    environment:
+      SERVER_NAME: NPCs Alive Dev
+      WORLD_NAME: NpcsAliveDev
+      SERVER_PASS: ${SERVER_PASS:-valheimdev}
+      SERVER_PUBLIC: "false"
+      ADMINLIST_IDS: ${ADMIN_STEAM_ID:-}
+      BEPINEX: "true"
+      # Runs before every server start, so restarting the server is enough to load a new build.
+      PRE_SERVER_RUN_HOOK: >-
+        env -u LD_LIBRARY_PATH rsync -rt --checksum --delete --exclude=.gitkeep /dev-plugins/ /opt/valheim/bepinex/BepInEx/plugins/dev/
+      # Updates are only checked when the container starts, never in the middle of a test.
+      UPDATE_CRON: ""
+      RESTART_CRON: ""
+      BACKUPS: "false"
+    volumes:
+      # World, server settings and mod configs
+      - config:/config
+      # Valheim server and BepInEx downloads
+      - server:/opt/valheim
+      # Filled by `dotnet build`
+      - type: bind
+        source: ./server/plugins
+        target: /dev-plugins
+        read_only: true
+        bind:
+          create_host_path: false
+    # Leaves time to save the world on shutdown.
+    stop_grace_period: 2m
+
+  # Builds the mod against the server's files: `docker compose run --rm build`
+  build:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    # Keeps `docker compose up` from starting it.
+    profiles: [build]
+    entrypoint: ["sh", "/src/server/build.sh"]
+    environment:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    volumes:
+      - .:/src
+      # Kept apart from the host's bin and obj, which contain host paths.
+      - build-bin:/src/src/NpcsAlive/bin
+      - build-obj:/src/src/NpcsAlive/obj
+      - nuget:/root/.nuget/packages
+      - server:/opt/valheim:ro
+      # Where Debug builds put the copy for the game
+      - ${GAME_PLUGINS:-./artifacts/plugins}:/game-plugins
+
+volumes:
+  config:
+  server:
+  build-bin:
+  build-obj:
+  nuget:

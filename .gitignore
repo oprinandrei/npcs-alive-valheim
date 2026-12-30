@@ -3,8 +3,13 @@ bin/
 obj/
 artifacts/
 
-# Per-machine paths
+# Per-machine settings
 /Environment.props
+/.env
+
+# Test server plugins, filled by the build
+/server/plugins/*
+!/server/plugins/.gitkeep
 
 # IDEs
 .vs/

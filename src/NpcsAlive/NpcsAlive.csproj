@@ -44,11 +44,12 @@
     </ItemGroup>
   </Target>
 
-  <!-- Debug: copy the mod into the game. -->
+  <!-- Debug: copy the mod to the Docker test server (with Jotunn, so both always match) and into the game. -->
   <Target Name="DeployMod" AfterTargets="Build" Condition="'$(Configuration)' == 'Debug'">
     <PropertyGroup>
       <MOD_DEPLOYPATH Condition="'$(MOD_DEPLOYPATH)' == ''">$(BEPINEX_PATH)/plugins</MOD_DEPLOYPATH>
     </PropertyGroup>
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb;$(TargetDir)Jotunn.dll" DestinationFolder="$(SolutionDir)server/plugins" />
     <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(MOD_DEPLOYPATH)/$(AssemblyName)" />
     <Message Importance="high" Text="Deployed to $(MOD_DEPLOYPATH)/$(AssemblyName)" />
   </Target>

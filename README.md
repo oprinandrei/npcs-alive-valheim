@@ -11,13 +11,54 @@ Valheim mod built on [BepInEx](https://thunderstore.io/c/valheim/p/denikson/BepI
 ## Build
 
 ```
-dotnet build              # Debug: builds and copies the mod to BepInEx/plugins/NpcsAlive
+dotnet build              # Debug: builds and copies the mod to the game and the test server
 dotnet build -c Release   # Release: creates artifacts/NpcsAlive-<version>.zip for Thunderstore
 ```
 
-Start the game afterwards and look for `NPCs Alive <version> loaded` in `BepInEx/LogOutput.log`.
+The game copy goes to `BepInEx/plugins/NpcsAlive`. Start the game and look for `NPCs Alive <version> loaded` in `BepInEx/LogOutput.log`.
 
 On native Linux, Valheim must be started through BepInEx's `start_game_bepinex.sh`; see the BepInExPack page.
+
+### Build in Docker
+
+Needs only Docker: no .NET SDK, and no Valheim or BepInEx on this computer. It compiles against the files the test server downloaded, so start the server once first (see below).
+
+```
+docker compose run --rm build              # Debug
+docker compose run --rm build -c Release   # Release
+```
+
+Debug builds go to the test server and to `artifacts/plugins/NpcsAlive`. To copy them straight into the game instead, set `GAME_PLUGINS` in `.env` (see `.env.example`).
+
+The server's assemblies differ slightly from the game's, and a few are missing. If code that uses client-only features does not compile here, build it with the local `dotnet build`.
+
+## Test server
+
+A local dedicated server with BepInEx, Jötunn and the mod, in Docker. Needs Docker Desktop (Windows, using Linux containers) or Docker Engine with the Compose plugin (Linux).
+
+```
+dotnet build
+docker compose up -d
+docker compose logs -f
+```
+
+The first start downloads the server and generates a world, so it takes several minutes. Then start your modded game and choose Join IP: `127.0.0.1:2456`, password `valheimdev`.
+
+After changing code, close the game if it is running, then rebuild and restart only the server process:
+
+```
+dotnet build
+docker compose exec valheim supervisorctl restart valheim-server
+```
+
+| Task | How |
+| --- | --- |
+| Stop, keeping the world | `docker compose down` |
+| Start over (also deletes the server download) | `docker compose down -v` |
+| Update Valheim and BepInEx | `docker compose restart` |
+| Read the BepInEx log | `docker compose exec valheim cat /opt/valheim/bepinex/BepInEx/LogOutput.log` |
+| Add another mod | Put its DLL in `server/plugins/` and restart the server |
+| Become admin, change the password, allow LAN players | Copy `.env.example` to `.env`, edit it, then `docker compose up -d` |
 
 ## Layout
 
@@ -25,6 +66,8 @@ On native Linux, Valheim must be started through BepInEx's `start_game_bepinex.s
 | --- | --- |
 | `src/NpcsAlive/` | Mod source; `Plugin.cs` is the entry point |
 | `package/` | Thunderstore manifest, readme and icon (placeholder) |
+| `compose.yaml`, `server/plugins/` | Test server and the plugins it loads |
+| `server/build.sh` | Script run by the Docker build |
 | `Directory.Build.props` | Shared build settings |
 
 The mod version is set once, in `src/NpcsAlive/NpcsAlive.csproj`. When updating Jötunn, change it there and in `package/manifest.json`.
