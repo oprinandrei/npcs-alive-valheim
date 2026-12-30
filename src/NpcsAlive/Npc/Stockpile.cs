@@ -21,6 +21,11 @@ namespace NpcsAlive.Npc
         /// <summary>Chests at this stockpile, usable or not.</summary>
         public static List<Container> ChestsAt(Vector3 point)
         {
+            // Asked by every NPC of the village on every decision: worked out once a second per stockpile.
+            if (s_chestCache.TryGetValue(point, out (float time, List<Container> list) hit) && Time.time - hit.time < CacheSeconds)
+            {
+                return hit.list;
+            }
             var list = new List<Container>();
             float r = Config.StockpileRadius.Value * Config.StockpileRadius.Value;
             foreach (Container c in WorldScan.Chests)
@@ -30,7 +35,22 @@ namespace NpcsAlive.Npc
                     list.Add(c);
                 }
             }
+            s_chestCache[point] = (Time.time, list);
             return list;
+        }
+
+        /// <summary>How long the chest list and stock counts are reused, in seconds.</summary>
+        private const float CacheSeconds = 1f;
+
+        private static readonly Dictionary<Vector3, (float, List<Container>)> s_chestCache = new Dictionary<Vector3, (float, List<Container>)>();
+        private static readonly Dictionary<Vector3, (float time, Dictionary<string, int> stock)> s_stockCache =
+            new Dictionary<Vector3, (float, Dictionary<string, int>)>();
+
+        /// <summary>Drops the cached chest list and counts of a stockpile after something was stored there.</summary>
+        private static void Invalidate(Vector3 point)
+        {
+            s_chestCache.Remove(point);
+            s_stockCache.Remove(point);
         }
 
         /// <summary>The usable chest at this stockpile closest to <paramref name="from"/>, or null.</summary>
@@ -80,6 +100,21 @@ namespace NpcsAlive.Npc
         /// <summary>How many of <paramref name="resource"/> the stockpile holds: in its chests and on the ground beside them.</summary>
         public static int Stock(Vector3 point, string resource)
         {
+            if (!s_stockCache.TryGetValue(point, out (float time, Dictionary<string, int> stock) entry) || Time.time - entry.time >= CacheSeconds)
+            {
+                entry = (Time.time, new Dictionary<string, int>());
+                s_stockCache[point] = entry;
+            }
+            if (!entry.stock.TryGetValue(resource, out int n))
+            {
+                n = CountStock(point, resource);
+                entry.stock[resource] = n;
+            }
+            return n;
+        }
+
+        private static int CountStock(Vector3 point, string resource)
+        {
             int n = WorldScan.CountItemsNear(point, Config.StockpileRadius.Value, resource);
             foreach (Container c in ChestsAt(point))
             {
@@ -107,7 +142,9 @@ namespace NpcsAlive.Npc
             dropped = 0;
             placed = 0;
             int stored = 0;
-            List<Container> chests = ChestsAt(point);
+            Invalidate(point);
+            // A copy: placing a chest below adds to it.
+            var chests = new List<Container>(ChestsAt(point));
             foreach (KeyValuePair<string, int> kv in carried)
             {
                 GameObject prefab = ZNetScene.instance.GetPrefab(kv.Key);
@@ -144,6 +181,7 @@ namespace NpcsAlive.Npc
                     dropped += left;
                 }
             }
+            Invalidate(point);
             return stored;
         }
 

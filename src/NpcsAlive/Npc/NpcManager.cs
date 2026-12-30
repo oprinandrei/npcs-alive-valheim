@@ -21,6 +21,9 @@ namespace NpcsAlive.Npc
         private readonly Stopwatch _sw = new Stopwatch();
         private readonly List<double> _npcMsPerFrame = new List<double>();
         private readonly List<double> _frameMs = new List<double>();
+        /// <summary>Names of all saved NPCs, so new ones get a different one.</summary>
+        private readonly HashSet<string> _names = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+        private readonly System.Random _nameRng = new System.Random();
         private bool _scanned;
         private float _statsTimer;
         private float _pruneTimer;
@@ -77,9 +80,10 @@ namespace NpcsAlive.Npc
                 _notNpcs.Add(ai);
                 return null;
             }
+            EnsureName(ai.m_nview.GetZDO());
             v = new Gatherer(new CreatureBody(ai));
             _npcs.Add(ai, v);
-            Jotunn.Logger.LogInfo($"[npc {v.Id}] active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
+            Jotunn.Logger.LogInfo($"[npc {v.Id} {v.Name}] active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
             return v;
         }
 
@@ -133,6 +137,11 @@ namespace NpcsAlive.Npc
             {
                 found++;
                 Anchors.Add(zdo.GetVec3(NpcVars.Home, zdo.GetPosition()));
+                string name = zdo.GetString(NpcVars.Name, "");
+                if (name.Length > 0)
+                {
+                    _names.Add(name);
+                }
             }
             Jotunn.Logger.LogInfo($"[npc] restored {found} saved NPCs; anchors={Anchors.Points.Count}");
         }
@@ -190,11 +199,30 @@ namespace NpcsAlive.Npc
                 zdo.Set(NpcVars.Role, Gatherer.RoleName);
                 // Creates the NPC now, so the tool is equipped at spawn rather than on its first AI update.
                 Get(go.GetComponent<MonsterAI>());
-                Jotunn.Logger.LogInfo($"[npc {zdo.m_uid}] spawned at {Anchors.Fmt(pos)}");
+                Jotunn.Logger.LogInfo($"[npc {zdo.m_uid} {zdo.GetString(NpcVars.Name, "")}] spawned at {Anchors.Fmt(pos)}");
                 if (_pendingSpawns.Count == 0)
                 {
                     Commands.Reply(requester, $"Spawned; NPCs now {CountAll()}");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Gives an NPC a unique Norwegian name if it has none (new, or saved before names existed). The name is
+        /// also the vanilla hover name, so every player sees it above the NPC, even without the mod.
+        /// </summary>
+        private void EnsureName(ZDO zdo)
+        {
+            string name = zdo.GetString(NpcVars.Name, "");
+            if (name.Length == 0)
+            {
+                name = Village.NorwegianNames.Generate(_nameRng, _names);
+                zdo.Set(NpcVars.Name, name);
+            }
+            _names.Add(name);
+            if (zdo.GetString(ZDOVars.s_overrideHoverName, "") != name)
+            {
+                zdo.Set(ZDOVars.s_overrideHoverName, name);
             }
         }
 
@@ -222,6 +250,7 @@ namespace NpcsAlive.Npc
             _npcs.Clear();
             _notNpcs.Clear();
             Anchors.Clear();
+            _names.Clear();
             return zdos.Count;
         }
 

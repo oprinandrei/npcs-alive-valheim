@@ -49,6 +49,7 @@ namespace NpcsAlive
 
         public static ConfigEntry<float> StatsLogIntervalSeconds;
         public static ConfigEntry<bool> LogActions;
+        public static ConfigEntry<bool> LogChoiceDetails;
         public static ConfigEntry<int> MaxSpawnPerCommand;
         public static ConfigEntry<bool> RequireAdmin;
 
@@ -103,6 +104,8 @@ namespace NpcsAlive
             DefaultStockTarget = f.Bind("Stockpile", "DefaultStockTarget", 50, "Target for items not in StockTargets.");
 
             LogActions = f.Bind("Logging", "LogActions", true, "Log NPC actions: choices with scores, felled trees, mined rocks, deliveries, stuck walks.");
+            LogChoiceDetails = f.Bind("Logging", "LogChoiceDetails", false,
+                "Add every other option's score to each choice in the log, to see why an NPC chose what it did. Costs time with many NPCs.");
             StatsLogIntervalSeconds = f.Bind("Logging", "StatsLogIntervalSeconds", 60f, "How often the server logs NPC timing and memory.");
             MaxSpawnPerCommand = f.Bind("Commands", "MaxSpawnPerCommand", 50, "Upper limit for na_spawn.");
             RequireAdmin = f.Bind("Commands", "RequireAdmin", false,

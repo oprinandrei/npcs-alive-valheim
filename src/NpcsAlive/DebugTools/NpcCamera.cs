@@ -24,6 +24,7 @@ namespace NpcsAlive.DebugTools
         {
             public ZDOID Id;
             public Vector3 Position;
+            public string Name;
         }
 
         private readonly List<Entry> _npcs = new List<Entry>();
@@ -76,6 +77,7 @@ namespace NpcsAlive.DebugTools
             {
                 pkg.Write(zdo.m_uid);
                 pkg.Write(zdo.GetPosition());
+                pkg.Write(zdo.GetString(NpcVars.Name, ""));
             }
             ZRoutedRpc.instance.InvokeRoutedRPC(sender, ListRpc, pkg);
         }
@@ -91,7 +93,7 @@ namespace NpcsAlive.DebugTools
             int n = pkg.ReadInt();
             for (int i = 0; i < n; i++)
             {
-                cam._npcs.Add(new Entry { Id = pkg.ReadZDOID(), Position = pkg.ReadVector3() });
+                cam._npcs.Add(new Entry { Id = pkg.ReadZDOID(), Position = pkg.ReadVector3(), Name = pkg.ReadString() });
             }
             // Stay on the same NPC when the list changes order or size.
             int found = cam._npcs.FindIndex(e => e.Id == cam._current);
@@ -114,7 +116,7 @@ namespace NpcsAlive.DebugTools
             _smoothFocus = _focus;
             _listTimer = 0f;
             Freeze(player, true);
-            Print("Watching NPCs: left/right arrow to switch, mouse to look around, wheel or up/down to zoom, na_watch to stop.");
+            Print("Watching NPCs: left/right arrow or click to switch, mouse to look around, wheel or up/down to zoom, na_watch to stop.");
         }
 
         private void End(Player player)
@@ -175,11 +177,12 @@ namespace NpcsAlive.DebugTools
             }
             if (!Console.IsVisible() && !Chat.instance.HasFocus())
             {
-                if (ZInput.GetKeyDown(KeyCode.RightArrow))
+                // Right arrow or right click: next NPC; left arrow or left click: previous.
+                if (ZInput.GetKeyDown(KeyCode.RightArrow) || ZInput.GetKeyDown(KeyCode.Mouse1))
                 {
                     Switch(1);
                 }
-                if (ZInput.GetKeyDown(KeyCode.LeftArrow))
+                if (ZInput.GetKeyDown(KeyCode.LeftArrow) || ZInput.GetKeyDown(KeyCode.Mouse0))
                 {
                     Switch(-1);
                 }
@@ -213,7 +216,7 @@ namespace NpcsAlive.DebugTools
             _index = ((_index + step) % _npcs.Count + _npcs.Count) % _npcs.Count;
             _current = _npcs[_index].Id;
             Entry e = _npcs[_index];
-            Message($"NPC {_index + 1}/{_npcs.Count}  {e.Id}  at {Simulation.Anchors.Fmt(e.Position)}");
+            Message($"{(e.Name.Length > 0 ? e.Name : "NPC")}  ({_index + 1}/{_npcs.Count}, {e.Id})");
             // Jump rather than glide across the map.
             _smoothFocus = e.Position;
         }
@@ -270,7 +273,7 @@ namespace NpcsAlive.DebugTools
         private sealed class WatchCommand : ConsoleCommand
         {
             public override string Name => "na_watch";
-            public override string Help => "na_watch - camera follows an NPC; left/right arrow to switch, mouse to look around, wheel or up/down to zoom; again to stop";
+            public override string Help => "na_watch - camera follows an NPC; left/right arrow or click to switch, mouse to look around, wheel or up/down to zoom; again to stop";
 
             public override void Run(string[] args)
             {
@@ -289,6 +292,24 @@ namespace NpcsAlive.DebugTools
                 {
                     cam.Begin(player);
                 }
+            }
+        }
+
+        /// <summary>
+        /// While watching, the player's character takes no input: clicks switch NPC instead of attacking or blocking,
+        /// and the mouse turns the camera, not the character.
+        /// </summary>
+        [HarmonyPatch(typeof(PlayerController), "TakeInput")]
+        private static class PlayerInputPatch
+        {
+            private static bool Prefix(ref bool __result)
+            {
+                if (Instance != null && Instance._watching)
+                {
+                    __result = false;
+                    return false;
+                }
+                return true;
             }
         }
 

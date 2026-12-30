@@ -34,6 +34,16 @@ namespace NpcsAlive.Npc
         {
             new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(),
         };
+        /// <summary>Cell size of the position index, in metres.</summary>
+        private const float CellSize = 16f;
+
+        /// <summary>Per kind, entries by grid cell, so a search only reads the cells around one anchor.</summary>
+        private static readonly Dictionary<long, List<Entry>>[] s_grids =
+        {
+            new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
+            new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
+        };
+        private static readonly List<List<Entry>> s_cellPool = new List<List<Entry>>();
         private static readonly List<Container> s_chests = new List<Container>();
         private static readonly HashSet<string> s_items = new HashSet<string>();
         private static readonly HashSet<ItemDrop.ItemData.ItemType> s_itemTypes = new HashSet<ItemDrop.ItemData.ItemType>();
@@ -67,6 +77,15 @@ namespace NpcsAlive.Npc
             foreach (List<Entry> l in s_lists)
             {
                 l.Clear();
+            }
+            foreach (Dictionary<long, List<Entry>> grid in s_grids)
+            {
+                foreach (List<Entry> cell in grid.Values)
+                {
+                    cell.Clear();
+                    s_cellPool.Add(cell);
+                }
+                grid.Clear();
             }
             s_chests.Clear();
             string chest = Config.ChestPrefab.Value;
@@ -135,7 +154,25 @@ namespace NpcsAlive.Npc
 
         private static void Add(Kind kind, MonoBehaviour c, string resource, int tier)
         {
-            s_lists[(int)kind].Add(new Entry { Kind = kind, Component = c, Resource = resource, MinToolTier = tier });
+            var e = new Entry { Kind = kind, Component = c, Resource = resource, MinToolTier = tier };
+            s_lists[(int)kind].Add(e);
+            Vector3 p = c.transform.position;
+            long key = CellKey(Cell(p.x), Cell(p.z));
+            Dictionary<long, List<Entry>> grid = s_grids[(int)kind];
+            if (!grid.TryGetValue(key, out List<Entry> cell))
+            {
+                if (s_cellPool.Count > 0)
+                {
+                    cell = s_cellPool[s_cellPool.Count - 1];
+                    s_cellPool.RemoveAt(s_cellPool.Count - 1);
+                }
+                else
+                {
+                    cell = new List<Entry>();
+                }
+                grid[key] = cell;
+            }
+            cell.Add(e);
         }
 
         private static void AddRock(GameObject go)
@@ -268,23 +305,35 @@ namespace NpcsAlive.Npc
             float best = float.MaxValue;
             float work = workRadius * workRadius;
             bool any = false;
-            foreach (Entry e in s_lists[(int)kind])
+            // Only the cells around home, one extra ring for items that rolled since the scan.
+            Dictionary<long, List<Entry>> grid = s_grids[(int)kind];
+            int x0 = Cell(home.x - workRadius) - 1, x1 = Cell(home.x + workRadius) + 1;
+            int z0 = Cell(home.z - workRadius) - 1, z1 = Cell(home.z + workRadius) + 1;
+            for (int x = x0; x <= x1; x++)
             {
-                if (e.Component == null)
+                for (int z = z0; z <= z1; z++)
                 {
-                    continue;
-                }
-                Vector3 p = e.Component.transform.position;
-                if (FlatSqr(p, home) > work || IsClaimedByOther(e.Component, me) || !accept(e))
-                {
-                    continue;
-                }
-                float d = (p - from).sqrMagnitude;
-                if (d < best)
-                {
-                    best = d;
-                    found = e;
-                    any = true;
+                    if (!grid.TryGetValue(CellKey(x, z), out List<Entry> cell))
+                    {
+                        continue;
+                    }
+                    foreach (Entry e in cell)
+                    {
+                        if (e.Component == null)
+                        {
+                            continue;
+                        }
+                        Vector3 p = e.Component.transform.position;
+                        float d = (p - from).sqrMagnitude;
+                        // Cheapest checks first: the claim and accept checks run only for a closer target.
+                        if (d >= best || FlatSqr(p, home) > work || IsClaimedByOther(e.Component, me) || !accept(e))
+                        {
+                            continue;
+                        }
+                        best = d;
+                        found = e;
+                        any = true;
+                    }
                 }
             }
             if (any)
@@ -350,6 +399,10 @@ namespace NpcsAlive.Npc
         {
             return s_claims.TryGetValue(target.GetInstanceID(), out ZDOID who) && who != me;
         }
+
+        private static int Cell(float v) => Mathf.FloorToInt(v / CellSize);
+
+        private static long CellKey(int x, int z) => ((long)x << 32) ^ (uint)z;
 
         public static float FlatSqr(Vector3 a, Vector3 b)
         {

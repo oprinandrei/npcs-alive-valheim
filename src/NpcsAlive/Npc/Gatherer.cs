@@ -11,6 +11,8 @@ namespace NpcsAlive.Npc
         public const string IsNpc = "na_npc";
         public const string Home = "na_home";
         public const string Role = "na_role";
+        /// <summary>The villager's name, such as "Ingrid Haugen".</summary>
+        public const string Name = "na_name";
         /// <summary>What the NPC carries, as "Wood:12,FineWood:3".</summary>
         public const string Carried = "na_carried";
     }
@@ -31,7 +33,6 @@ namespace NpcsAlive.Npc
         private readonly Dictionary<string, int> _carried = new Dictionary<string, int>();
         private readonly List<Candidate> _candidates = new List<Candidate>();
         private readonly List<WorldScan.Entry> _entries = new List<WorldScan.Entry>();
-        private readonly Dictionary<string, int> _stockCache = new Dictionary<string, int>();
         private readonly int _axeTier;
         private readonly int _pickaxeTier;
         private float _decisionTimer;
@@ -50,6 +51,7 @@ namespace NpcsAlive.Npc
         {
             _body = body;
             Id = body.Zdo.m_uid;
+            Name = body.Zdo.GetString(NpcVars.Name, "");
             _home = body.Zdo.GetVec3(NpcVars.Home, body.Position);
             _stockpile = Stockpile.PointFor(_home);
             LoadCarried();
@@ -61,13 +63,15 @@ namespace NpcsAlive.Npc
             // Both tools go in the inventory; the one the job needs is equipped.
             if (!_body.Equip(Config.PickaxePrefab.Value) || !_body.Equip(Config.AxePrefab.Value))
             {
-                Jotunn.Logger.LogError($"[npc {Id}] could not equip '{Config.AxePrefab.Value}' and '{Config.PickaxePrefab.Value}'");
+                Jotunn.Logger.LogError($"[npc {Id} {Name}] could not equip '{Config.AxePrefab.Value}' and '{Config.PickaxePrefab.Value}'");
             }
         }
 
         public INpcBody Body => _body;
         /// <summary>Kept from creation: the ZDO is gone once the NPC dies or unloads, and cleanup still needs the id.</summary>
         public ZDOID Id { get; }
+
+        public string Name { get; }
         public Job CurrentJob => _job;
 
         public int CarriedCount
@@ -170,7 +174,7 @@ namespace NpcsAlive.Npc
             long owner = _body.Zdo.GetOwner();
             if (owner != _lastOwner)
             {
-                Jotunn.Logger.LogWarning($"[npc {Id}] owner changed {_lastOwner} -> {owner} (server is {ZDOMan.GetSessionID()})");
+                Jotunn.Logger.LogWarning($"[npc {Id} {Name}] owner changed {_lastOwner} -> {owner} (server is {ZDOMan.GetSessionID()})");
                 _lastOwner = owner;
             }
             NpcManager mgr = NpcManager.Instance;
@@ -256,7 +260,6 @@ namespace NpcsAlive.Npc
             float stockR = Config.StockpileRadius.Value * Config.StockpileRadius.Value;
             _candidates.Clear();
             _entries.Clear();
-            _stockCache.Clear();
 
             // Loose items in the work area, but not those already at the stockpile.
             Sense(WorldScan.Kind.Item, Job.Pickup, pos, work, e => WorldScan.FlatSqr(e.Component.transform.position, _stockpile) > stockR);
@@ -287,7 +290,9 @@ namespace NpcsAlive.Npc
                     break;
                 default:
                     WorldScan.Entry e = _entries[best.Ref];
-                    string why = Config.LogActions.Value ? $"{job} {e.Component.name} ({e.Resource}) at {best.Distance:0.0} m, score {score:0.00}{Alternatives(best)}" : null;
+                    string why = Config.LogActions.Value
+                        ? $"{job} {e.Component.name} ({e.Resource}) at {best.Distance:0.0} m, score {score:0.00}{(Config.LogChoiceDetails.Value ? Alternatives(best) : "")}"
+                        : null;
                     Start(job, e, why);
                     break;
             }
@@ -347,11 +352,7 @@ namespace NpcsAlive.Npc
             {
                 return 0.5f;
             }
-            if (!_stockCache.TryGetValue(resource, out int stock))
-            {
-                stock = Stockpile.Stock(_stockpile, resource);
-                _stockCache[resource] = stock;
-            }
+            int stock = Stockpile.Stock(_stockpile, resource);
             int target = NpcManager.Instance.StockTarget(resource);
             if (target <= 0)
             {
@@ -554,7 +555,7 @@ namespace NpcsAlive.Npc
         {
             if (Config.LogActions.Value)
             {
-                Jotunn.Logger.LogInfo($"[npc {Id}] {text}");
+                Jotunn.Logger.LogInfo($"[npc {Id} {Name}] {text}");
             }
         }
     }
