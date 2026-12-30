@@ -99,7 +99,7 @@ namespace NpcsAlive.DebugTools
             }
         }
 
-        private void Start(Player player)
+        private void Begin(Player player)
         {
             _watching = true;
             _releasing = false;
@@ -111,7 +111,7 @@ namespace NpcsAlive.DebugTools
             Print("Watching NPCs: left/right arrow to switch, up/down to zoom, na_watch to stop.");
         }
 
-        private void Stop(Player player)
+        private void End(Player player)
         {
             _watching = false;
             // The player stays frozen until the ground under it has loaded again.
@@ -261,11 +261,11 @@ namespace NpcsAlive.DebugTools
                 }
                 if (cam._watching)
                 {
-                    cam.Stop(player);
+                    cam.End(player);
                 }
                 else
                 {
-                    cam.Start(player);
+                    cam.Begin(player);
                 }
             }
         }
