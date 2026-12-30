@@ -21,7 +21,9 @@ namespace NpcsAlive
             NpcsAlive.Config.Bind(Config);
             _harmony.PatchAll(typeof(Plugin).Assembly);
             gameObject.AddComponent<Npc.NpcManager>();
+            gameObject.AddComponent<DebugTools.NpcCamera>();
             Commands.AddConsoleCommands();
+            DebugTools.NpcCamera.AddConsoleCommand();
             Jotunn.Logger.LogInfo($"{PluginName} {PluginVersion} loaded");
         }
 
