@@ -22,7 +22,7 @@ namespace NpcsAlive.Npc
     /// to do, and does it. Picks up loose resources, takes stone, flint and branches from the ground, fells trees,
     /// cuts logs, mines rocks, and carries everything to the anchor's stockpile chests.
     /// </summary>
-    internal sealed class Gatherer : INeeds
+    internal sealed class Gatherer : INeeds, INpcRole
     {
         public const string RoleName = "gatherer";
 
@@ -73,6 +73,8 @@ namespace NpcsAlive.Npc
 
         public string Name { get; }
         public Job CurrentJob => _job;
+        public string Role => RoleName;
+        public string JobText => _job.ToString();
 
         public int CarriedCount
         {

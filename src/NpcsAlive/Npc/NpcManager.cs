@@ -15,9 +15,9 @@ namespace NpcsAlive.Npc
     {
         public static NpcManager Instance { get; private set; }
 
-        private readonly Dictionary<MonsterAI, Gatherer> _npcs = new Dictionary<MonsterAI, Gatherer>();
+        private readonly Dictionary<MonsterAI, INpcRole> _npcs = new Dictionary<MonsterAI, INpcRole>();
         private readonly HashSet<MonsterAI> _notNpcs = new HashSet<MonsterAI>();
-        private readonly List<(Vector3 pos, long requester)> _pendingSpawns = new List<(Vector3, long)>();
+        private readonly List<(Vector3 pos, long requester, string role)> _pendingSpawns = new List<(Vector3, long, string)>();
         private readonly Stopwatch _sw = new Stopwatch();
         private readonly List<double> _npcMsPerFrame = new List<double>();
         private readonly List<double> _frameMs = new List<double>();
@@ -32,6 +32,9 @@ namespace NpcsAlive.Npc
         public long TreesFelled;
         public long LogsCut;
         public long StuckCount;
+        public long PiecesBuilt;
+        public long PiecesFailed;
+        public long MaterialsWaiting;
         public long Deaths;
         public long ItemsPicked;
         public long ItemsDelivered;
@@ -52,7 +55,9 @@ namespace NpcsAlive.Npc
                 _stockTargetsConfig = Config.StockTargets.Value;
                 _stockTargets = Brain.GathererBrain.ParseTargets(_stockTargetsConfig);
             }
-            return _stockTargets.TryGetValue(resource, out int n) ? n : Config.DefaultStockTarget.Value;
+            int target = _stockTargets.TryGetValue(resource, out int n) ? n : Config.DefaultStockTarget.Value;
+            // The village's agreed plan: what is left to build raises the target, so gatherers bring it first.
+            return target + Mathf.Min(VillageProgress.RemainingNeed(resource), Config.CarryCapacity.Value * 10);
         }
 
         public int Count => _npcs.Count;
@@ -65,9 +70,9 @@ namespace NpcsAlive.Npc
         private static bool IsServer => ZNet.instance != null && ZNet.instance.IsServer();
 
         /// <summary>The NPC behind <paramref name="ai"/>, or null for ordinary creatures and on clients.</summary>
-        public Gatherer Get(MonsterAI ai)
+        public INpcRole Get(MonsterAI ai)
         {
-            if (_npcs.TryGetValue(ai, out Gatherer v))
+            if (_npcs.TryGetValue(ai, out INpcRole v))
             {
                 return v;
             }
@@ -81,13 +86,14 @@ namespace NpcsAlive.Npc
                 return null;
             }
             EnsureName(ai.m_nview.GetZDO());
-            v = new Gatherer(new CreatureBody(ai));
+            var body = new CreatureBody(ai);
+            v = body.Zdo.GetString(NpcVars.Role, Gatherer.RoleName) == Builder.RoleName ? (INpcRole)new Builder(body) : new Gatherer(body);
             _npcs.Add(ai, v);
-            Jotunn.Logger.LogInfo($"[npc {v.Id} {v.Name}] active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
+            Jotunn.Logger.LogInfo($"[npc {v.Id} {v.Name}] {v.Role} active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
             return v;
         }
 
-        public void TimedTick(Gatherer v, float dt)
+        public void TimedTick(INpcRole v, float dt)
         {
             _sw.Start();
             v.FixedTick(dt);
@@ -180,13 +186,13 @@ namespace NpcsAlive.Npc
             return list;
         }
 
-        public void RequestSpawn(Vector3 pos, int count, long requester)
+        public void RequestSpawn(Vector3 pos, int count, long requester, string role = Gatherer.RoleName)
         {
             Anchors.Add(pos);
             for (int i = 0; i < count; i++)
             {
                 Vector2 off = Random.insideUnitCircle * 3f;
-                _pendingSpawns.Add((pos + new Vector3(off.x, 0f, off.y), requester));
+                _pendingSpawns.Add((pos + new Vector3(off.x, 0f, off.y), requester, role));
             }
         }
 
@@ -195,7 +201,7 @@ namespace NpcsAlive.Npc
         {
             for (int i = _pendingSpawns.Count - 1; i >= 0; i--)
             {
-                (Vector3 pos, long requester) = _pendingSpawns[i];
+                (Vector3 pos, long requester, string role) = _pendingSpawns[i];
                 // The whole anchor area must be loaded, or the server destroys the new NPC again until it is.
                 if (!ZoneSystem.instance.IsZoneLoaded(pos) || !Anchors.IsAreaLoadedAt(pos))
                 {
@@ -216,7 +222,7 @@ namespace NpcsAlive.Npc
                 ZDO zdo = go.GetComponent<ZNetView>().GetZDO();
                 zdo.Set(NpcVars.IsNpc, true);
                 zdo.Set(NpcVars.Home, pos);
-                zdo.Set(NpcVars.Role, Gatherer.RoleName);
+                zdo.Set(NpcVars.Role, role);
                 // Creates the NPC now, so the tool is equipped at spawn rather than on its first AI update.
                 Get(go.GetComponent<MonsterAI>());
                 Jotunn.Logger.LogInfo($"[npc {zdo.m_uid} {zdo.GetString(NpcVars.Name, "")}] spawned at {Anchors.Fmt(pos)}");
@@ -247,6 +253,39 @@ namespace NpcsAlive.Npc
         }
 
         public int CountAll() => FindNpcZdos().Count;
+
+        /// <summary>
+        /// Destroys up to <paramref name="count"/> NPCs of <paramref name="role"/>, nearest to <paramref name="pos"/>
+        /// first, loaded or not. Anchors stay.
+        /// </summary>
+        public int Remove(Vector3 pos, int count, string role)
+        {
+            var zdos = FindNpcZdos().FindAll(z => z.GetString(NpcVars.Role, Gatherer.RoleName) == role);
+            zdos.Sort((a, b) => WorldScan.FlatSqr(a.GetPosition(), pos).CompareTo(WorldScan.FlatSqr(b.GetPosition(), pos)));
+            int n = 0;
+            foreach (ZDO zdo in zdos)
+            {
+                if (n >= count)
+                {
+                    break;
+                }
+                n++;
+                _names.Remove(zdo.GetString(NpcVars.Name, ""));
+                WorldScan.ReleaseAll(zdo.m_uid);
+                zdo.SetOwner(ZDOMan.GetSessionID());
+                ZNetView view = ZNetScene.instance.FindInstance(zdo);
+                if (view != null)
+                {
+                    ZNetScene.instance.Destroy(view.gameObject);
+                }
+                else
+                {
+                    ZDOMan.instance.DestroyZDO(zdo);
+                }
+            }
+            // Destroyed bodies drop out of the active list on the next prune.
+            return n;
+        }
 
         /// <summary>Destroys every test NPC, loaded or not, and all anchors.</summary>
         public int ClearAll()
@@ -286,7 +325,7 @@ namespace NpcsAlive.Npc
             }
             foreach (MonsterAI ai in dead)
             {
-                if (_npcs.TryGetValue(ai, out Gatherer g))
+                if (_npcs.TryGetValue(ai, out INpcRole g))
                 {
                     WorldScan.ReleaseAll(g.Id);
                 }
@@ -317,17 +356,30 @@ namespace NpcsAlive.Npc
             sb.Append($"npcUpdateMs med={Percentile(_npcMsPerFrame, 0.5):0.000} p99={Percentile(_npcMsPerFrame, 0.99):0.000} ");
             sb.Append($"frameMs med={Percentile(_frameMs, 0.5):0.0} p99={Percentile(_frameMs, 0.99):0.0} frames={_frameMs.Count} ");
             sb.Append($"heapMB={System.GC.GetTotalMemory(false) / 1048576.0:0} rssMB={Process.GetCurrentProcess().WorkingSet64 / 1048576.0:0} ");
-            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={WorldScan.Count(WorldScan.Kind.Tree)} logs={WorldScan.Count(WorldScan.Kind.Log)} rocks={WorldScan.Count(WorldScan.Kind.Rock)} pickables={WorldScan.Count(WorldScan.Kind.Pickable)} items={WorldScan.Count(WorldScan.Kind.Item)} chests={WorldScan.Chests.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} mined={RocksMined} taken={PickablesTaken} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} inChests={ItemsInChests} chestsPlaced={ChestsPlaced} jobs={JobCounts()} stuck={StuckCount} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
+            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={WorldScan.Count(WorldScan.Kind.Tree)} logs={WorldScan.Count(WorldScan.Kind.Log)} rocks={WorldScan.Count(WorldScan.Kind.Rock)} pickables={WorldScan.Count(WorldScan.Kind.Pickable)} items={WorldScan.Count(WorldScan.Kind.Item)} chests={WorldScan.Chests.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} mined={RocksMined} taken={PickablesTaken} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} inChests={ItemsInChests} chestsPlaced={ChestsPlaced} jobs={JobCounts()} stuck={StuckCount} builders={Builders()} piecesBuilt={PiecesBuilt} piecesFailed={PiecesFailed} materialsWaiting={MaterialsWaiting} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
             return sb.ToString();
+        }
+
+        private int Builders()
+        {
+            int n = 0;
+            foreach (INpcRole g in _npcs.Values)
+            {
+                if (g is Builder)
+                {
+                    n++;
+                }
+            }
+            return n;
         }
 
         /// <summary>What the loaded NPCs are doing, as "Fell:2/Mine:1".</summary>
         private string JobCounts()
         {
             var counts = new SortedDictionary<string, int>();
-            foreach (Gatherer g in _npcs.Values)
+            foreach (INpcRole g in _npcs.Values)
             {
-                string k = g.CurrentJob.ToString();
+                string k = g is Builder ? "B" + g.JobText.Split(' ')[0] : g.JobText;
                 counts.TryGetValue(k, out int n);
                 counts[k] = n + 1;
             }
@@ -362,7 +414,7 @@ namespace NpcsAlive.Npc
             {
                 return true;
             }
-            Gatherer v = mgr.Get(__instance);
+            INpcRole v = mgr.Get(__instance);
             if (v == null || !__instance.m_nview.IsOwner())
             {
                 return true;

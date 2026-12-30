@@ -51,6 +51,10 @@ namespace NpcsAlive
         public static ConfigEntry<bool> LogActions;
         public static ConfigEntry<bool> LogChoiceDetails;
         public static ConfigEntry<bool> DumpPieces;
+        public static ConfigEntry<string> BuilderToolPrefab;
+        public static ConfigEntry<float> BuildSecondsPerPiece;
+        public static ConfigEntry<float> BuildRange;
+        public static ConfigEntry<bool> FreeBuild;
         public static ConfigEntry<string> PlanTestAt;
         public static ConfigEntry<float> VillageRadius;
         public static ConfigEntry<int> HousesPerVillage;
@@ -113,6 +117,10 @@ namespace NpcsAlive
             LogActions = f.Bind("Logging", "LogActions", true, "Log NPC actions: choices with scores, felled trees, mined rocks, deliveries, stuck walks.");
             LogChoiceDetails = f.Bind("Logging", "LogChoiceDetails", false,
                 "Add every other option's score to each choice in the log, to see why an NPC chose what it did. Costs time with many NPCs.");
+            BuilderToolPrefab = f.Bind("Builder", "BuilderToolPrefab", "Hammer", "Item prefab a builder holds.");
+            BuildSecondsPerPiece = f.Bind("Builder", "BuildSecondsPerPiece", 3f, "Seconds of hammering before a piece appears.");
+            BuildRange = f.Bind("Builder", "BuildRange", 2.5f, "How close a builder walks to a piece's spot before hammering, in metres.");
+            FreeBuild = f.Bind("Debug", "FreeBuild", false, "Builders place pieces without paying their recipe.");
             VillageRadius = f.Bind("Village", "VillageRadius", 35f, "Radius of a village's palisade around its anchor point, in metres; buildings go inside it.");
             HousesPerVillage = f.Bind("Village", "HousesPerVillage", 4, "Houses in a village plan, besides the workbench, storage and kitchen.");
             TowersPerVillage = f.Bind("Village", "TowersPerVillage", 4, "Watchtowers just inside the palisade.");

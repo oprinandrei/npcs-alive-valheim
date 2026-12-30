@@ -98,6 +98,9 @@ namespace NpcsAlive.Npc
         }
 
         /// <summary>How many of <paramref name="resource"/> the stockpile holds: in its chests and on the ground beside them.</summary>
+        /// <summary>Loose items of a resource lying at the stockpile (counted in Stock, but not in a chest).</summary>
+        public static int LooseNear(Vector3 point, string resource) => WorldScan.CountItemsNear(point, Config.StockpileRadius.Value, resource);
+
         public static int Stock(Vector3 point, string resource)
         {
             if (!s_stockCache.TryGetValue(point, out (float time, Dictionary<string, int> stock) entry) || Time.time - entry.time >= CacheSeconds)
