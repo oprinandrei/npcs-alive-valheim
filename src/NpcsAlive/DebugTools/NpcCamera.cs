@@ -8,8 +8,8 @@ using UnityEngine;
 namespace NpcsAlive.DebugTools
 {
     /// <summary>
-    /// Debug camera, on the client: follows one NPC, wherever it is. Left and right arrows switch NPC, up and down
-    /// zoom. While watching, the client's reference position is the NPC's, so the server sends that area and the
+    /// Debug camera, on the client: follows one NPC, wherever it is. Left and right arrows switch NPC, the mouse orbits,
+    /// the wheel or up and down zoom. While watching, the client's reference position is the NPC's, so the server sends that area and the
     /// client loads it; the player is frozen in place meanwhile, because the ground under it unloads.
     /// </summary>
     internal sealed class NpcCamera : MonoBehaviour
@@ -33,6 +33,9 @@ namespace NpcsAlive.DebugTools
         private ZDOID _current = ZDOID.None;
         private float _listTimer;
         private float _distance = 8f;
+        private float _yaw;
+        private float _pitch = 25f;
+        private Vector3 _smoothFocus;
         private Vector3 _camPos;
         private Vector3 _focus;
         private Vector3 _frozenAt;
@@ -106,9 +109,12 @@ namespace NpcsAlive.DebugTools
             _frozenAt = player.transform.position;
             _focus = _frozenAt;
             _camPos = GameCamera.instance != null ? GameCamera.instance.transform.position : _focus;
+            // Start looking the way the game camera was.
+            _yaw = GameCamera.instance != null ? GameCamera.instance.transform.eulerAngles.y : 0f;
+            _smoothFocus = _focus;
             _listTimer = 0f;
             Freeze(player, true);
-            Print("Watching NPCs: left/right arrow to switch, up/down to zoom, na_watch to stop.");
+            Print("Watching NPCs: left/right arrow to switch, mouse to look around, wheel or up/down to zoom, na_watch to stop.");
         }
 
         private void End(Player player)
@@ -177,13 +183,22 @@ namespace NpcsAlive.DebugTools
                 {
                     Switch(-1);
                 }
+                // Mouse orbits around the NPC, the wheel zooms, as with the game's own camera.
+                Vector2 mouse = ZInput.GetMouseDelta() * PlayerController.m_mouseSens;
+                _yaw += mouse.x;
+                _pitch = Mathf.Clamp(_pitch + (PlayerController.m_invertMouse ? mouse.y : -mouse.y), -10f, 85f);
+                float wheel = ZInput.GetMouseScrollWheel();
+                if (wheel != 0f)
+                {
+                    _distance = Mathf.Clamp(_distance * (wheel > 0f ? 0.85f : 1f / 0.85f), 2f, 60f);
+                }
                 if (ZInput.GetKey(KeyCode.UpArrow))
                 {
                     _distance = Mathf.Max(2f, _distance - 10f * Time.unscaledDeltaTime);
                 }
                 if (ZInput.GetKey(KeyCode.DownArrow))
                 {
-                    _distance = Mathf.Min(40f, _distance + 10f * Time.unscaledDeltaTime);
+                    _distance = Mathf.Min(60f, _distance + 10f * Time.unscaledDeltaTime);
                 }
             }
         }
@@ -200,7 +215,7 @@ namespace NpcsAlive.DebugTools
             Entry e = _npcs[_index];
             Message($"NPC {_index + 1}/{_npcs.Count}  {e.Id}  at {Simulation.Anchors.Fmt(e.Position)}");
             // Jump rather than glide across the map.
-            _camPos = e.Position + Vector3.up * 3f - Vector3.forward * _distance;
+            _smoothFocus = e.Position;
         }
 
         /// <summary>Places the camera behind the watched NPC. Runs after the game's own camera update.</summary>
@@ -215,18 +230,25 @@ namespace NpcsAlive.DebugTools
             ZDO zdo = ZDOMan.instance.GetZDO(e.Id);
             ZNetView view = zdo != null ? ZNetScene.instance.FindInstance(zdo) : null;
             Vector3 target = view != null ? view.transform.position : e.Position;
-            Vector3 forward = view != null ? view.transform.forward : Vector3.forward;
-            forward.y = 0f;
-            if (forward.sqrMagnitude < 0.01f)
-            {
-                forward = Vector3.forward;
-            }
             _focus = target;
-            Vector3 wanted = target + Vector3.up * (1.5f + _distance * 0.4f) - forward.normalized * _distance;
-            float t = 1f - Mathf.Exp(-4f * Time.unscaledDeltaTime);
-            _camPos = Vector3.Lerp(_camPos, wanted, t);
+            // Follows the NPC smoothly; the orbit (mouse) and zoom (wheel) apply at once.
+            if ((_smoothFocus - target).sqrMagnitude > 50f * 50f)
+            {
+                _smoothFocus = target;
+            }
+            float t = 1f - Mathf.Exp(-6f * Time.unscaledDeltaTime);
+            _smoothFocus = Vector3.Lerp(_smoothFocus, target, t);
+            Vector3 look = _smoothFocus + Vector3.up * 1.2f;
+            Quaternion rot = Quaternion.Euler(_pitch, _yaw, 0f);
+            _camPos = look - rot * Vector3.forward * _distance;
+            // Not below the ground.
+            float ground = ZoneSystem.instance.GetGroundHeight(_camPos) + 0.5f;
+            if (_camPos.y < ground)
+            {
+                _camPos.y = ground;
+            }
             cam.position = _camPos;
-            cam.rotation = Quaternion.LookRotation(target + Vector3.up * 1.2f - _camPos);
+            cam.rotation = Quaternion.LookRotation(look - _camPos);
         }
 
         private static void Print(string text)
@@ -248,7 +270,7 @@ namespace NpcsAlive.DebugTools
         private sealed class WatchCommand : ConsoleCommand
         {
             public override string Name => "na_watch";
-            public override string Help => "na_watch - camera follows an NPC; left/right arrow to switch, up/down to zoom; again to stop";
+            public override string Help => "na_watch - camera follows an NPC; left/right arrow to switch, mouse to look around, wheel or up/down to zoom; again to stop";
 
             public override void Run(string[] args)
             {
