@@ -1,0 +1,9 @@
+# LF in the repository; each OS checks out its own line endings.
+* text=auto
+*.sln text eol=crlf
+*.sh  text eol=lf
+
+*.png binary
+*.dll binary
+# Unity asset bundles
+*.bundle binary

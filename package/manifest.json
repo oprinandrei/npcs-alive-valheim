@@ -1,0 +1,10 @@
+{
+  "name": "NpcsAlive",
+  "description": "NPCs Alive for Valheim.",
+  "version_number": "{VERSION}",
+  "website_url": "https://github.com/oprinandrei/npcs-alive-valheim",
+  "dependencies": [
+    "denikson-BepInExPack_Valheim-5.4.2360",
+    "ValheimModding-Jotunn-2.30.3"
+  ]
+}

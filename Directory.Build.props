@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <!-- Lets `dotnet build` work on the project file alone, not just the solution. Jotunn's build files rely on SolutionDir. -->
+    <SolutionDir Condition="'$(SolutionDir)' == '' Or '$(SolutionDir)' == '*Undefined*'">$(MSBuildThisFileDirectory)</SolutionDir>
+    <!-- Have Jotunn generate publicized game assemblies, so private Valheim members can be used directly. -->
+    <ExecutePrebuild>true</ExecutePrebuild>
+  </PropertyGroup>
+
+  <!-- Per-machine paths, not committed. See Environment.props.example. -->
+  <Import Project="$(MSBuildThisFileDirectory)Environment.props" Condition="Exists('$(MSBuildThisFileDirectory)Environment.props')" />
+</Project>

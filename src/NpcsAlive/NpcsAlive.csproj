@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>10</LangVersion>
+    <RootNamespace>NpcsAlive</RootNamespace>
+    <AssemblyName>NpcsAlive</AssemblyName>
+    <!-- The only place the mod version is set: the plugin and manifest.json both take it from here. -->
+    <Version>0.1.0</Version>
+    <DebugType>portable</DebugType>
+    <!-- Required at runtime to access private members through the publicized assemblies. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDir>$(SolutionDir)package/</PackageDir>
+    <ArtifactsDir>$(SolutionDir)artifacts/</ArtifactsDir>
+  </PropertyGroup>
+
+  <!-- The game supplies these assemblies, so don't copy them to the output folder. -->
+  <ItemDefinitionGroup>
+    <Reference>
+      <Private>false</Private>
+    </Reference>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <!-- Also references BepInEx, Harmony, Unity and the Valheim assemblies. Keep in sync with package/manifest.json. -->
+    <PackageReference Include="JotunnLib" Version="2.30.3" />
+  </ItemGroup>
+
+  <Target Name="CheckGamePaths" BeforeTargets="BeforeBuild">
+    <Error Condition="'$(VALHEIM_MANAGED)' == '' Or !Exists('$(VALHEIM_MANAGED)')"
+           Text="Valheim not found (looked in '$(VALHEIM_INSTALL)'). Copy Environment.props.example to Environment.props and set VALHEIM_INSTALL." />
+    <Error Condition="!Exists('$(BEPINEX_PATH)/core/BepInEx.dll')"
+           Text="BepInEx not found (looked in '$(BEPINEX_PATH)'). Install BepInExPack_Valheim, or set BEPINEX_PATH in Environment.props." />
+  </Target>
+
+  <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</BuildInfoFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(BuildInfoFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace NpcsAlive { internal static class BuildInfo { public const string Version = &quot;$(Version)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(BuildInfoFile)" />
+      <FileWrites Include="$(BuildInfoFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Debug: copy the mod into the game. -->
+  <Target Name="DeployMod" AfterTargets="Build" Condition="'$(Configuration)' == 'Debug'">
+    <PropertyGroup>
+      <MOD_DEPLOYPATH Condition="'$(MOD_DEPLOYPATH)' == ''">$(BEPINEX_PATH)/plugins</MOD_DEPLOYPATH>
+    </PropertyGroup>
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(MOD_DEPLOYPATH)/$(AssemblyName)" />
+    <Message Importance="high" Text="Deployed to $(MOD_DEPLOYPATH)/$(AssemblyName)" />
+  </Target>
+
+  <!-- Release: build a zip ready for Thunderstore. -->
+  <Target Name="PackageMod" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <StagingDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)thunderstore/</StagingDir>
+      <Manifest>$([System.IO.File]::ReadAllText('$(PackageDir)manifest.json').Replace('{VERSION}', '$(Version)'))</Manifest>
+      <ZipFile>$(ArtifactsDir)$(AssemblyName)-$(Version).zip</ZipFile>
+    </PropertyGroup>
+    <RemoveDir Directories="$(StagingDir)" />
+    <Copy SourceFiles="$(PackageDir)icon.png;$(PackageDir)README.md;$(SolutionDir)CHANGELOG.md" DestinationFolder="$(StagingDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(StagingDir)plugins" />
+    <WriteLinesToFile File="$(StagingDir)manifest.json" Lines="$([MSBuild]::Escape($(Manifest)))" Overwrite="true" />
+    <MakeDir Directories="$(ArtifactsDir)" />
+    <ZipDirectory SourceDirectory="$(StagingDir)" DestinationFile="$(ZipFile)" Overwrite="true" />
+    <Message Importance="high" Text="Packaged $(ZipFile)" />
+  </Target>
+</Project>

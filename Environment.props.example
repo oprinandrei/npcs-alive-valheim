@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only needed when Valheim is not found automatically.
+  Copy to Environment.props (ignored by git) and uncomment what you need.
+-->
+<Project>
+  <PropertyGroup>
+    <!-- Valheim folder.
+         Windows: D:\SteamLibrary\steamapps\common\Valheim
+         Linux:   /home/you/.local/share/Steam/steamapps/common/Valheim
+         Flatpak: /home/you/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Valheim -->
+    <!-- <VALHEIM_INSTALL></VALHEIM_INSTALL> -->
+
+    <!-- BepInEx folder, if it is not inside the Valheim folder (e.g. an r2modman profile). -->
+    <!-- <BEPINEX_PATH></BEPINEX_PATH> -->
+
+    <!-- Plugins folder that Debug builds are copied to. Default: BEPINEX_PATH/plugins -->
+    <!-- <MOD_DEPLOYPATH></MOD_DEPLOYPATH> -->
+  </PropertyGroup>
+</Project>
