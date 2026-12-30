@@ -42,7 +42,9 @@ docker compose up -d
 docker compose logs -f
 ```
 
-The first start downloads the server and generates a world, so it takes several minutes. Then start your modded game and choose Join IP: `127.0.0.1:2456`, password `valheimdev`.
+The first start downloads the server and generates a world, so it takes several minutes. Then start your modded game and choose Join IP: `127.0.0.1:2456`, no password (set `SERVER_PASS` in `.env` to add one).
+
+In game, the mod adds console commands (F5) to spawn test NPCs and read server statistics: see [COMMANDS.md](COMMANDS.md).
 
 After changing code, close the game if it is running, then rebuild and restart only the server process:
 
@@ -65,6 +67,7 @@ docker compose exec valheim supervisorctl restart valheim-server
 | Path | Contents |
 | --- | --- |
 | `src/NpcsAlive/` | Mod source; `Plugin.cs` is the entry point |
+| `COMMANDS.md` | Console commands and the statistics they print |
 | `package/` | Thunderstore manifest, readme and icon (placeholder) |
 | `compose.yaml`, `server/plugins/` | Test server and the plugins it loads |
 | `server/build.sh` | Script run by the Docker build |

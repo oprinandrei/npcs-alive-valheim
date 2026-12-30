@@ -1,0 +1,274 @@
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
+using HarmonyLib;
+using NpcsAlive.Simulation;
+using UnityEngine;
+
+namespace NpcsAlive.Npc
+{
+    /// <summary>
+    /// The one place that runs all NPCs on the server: finds saved NPCs at start, spawns new ones, measures update
+    /// time and memory. NPC logic runs from MonsterAI.UpdateAI (see the patch below), timed here.
+    /// </summary>
+    internal sealed class NpcManager : MonoBehaviour
+    {
+        public static NpcManager Instance { get; private set; }
+
+        private readonly Dictionary<MonsterAI, TestVillager> _npcs = new Dictionary<MonsterAI, TestVillager>();
+        private readonly HashSet<MonsterAI> _notNpcs = new HashSet<MonsterAI>();
+        private readonly List<(Vector3 pos, long requester)> _pendingSpawns = new List<(Vector3, long)>();
+        private readonly Stopwatch _sw = new Stopwatch();
+        private readonly List<double> _npcMsPerFrame = new List<double>();
+        private readonly List<double> _frameMs = new List<double>();
+        private bool _scanned;
+        private float _statsTimer;
+        private float _pruneTimer;
+
+        public long DropCount;
+        public long StuckCount;
+
+        public int Count => _npcs.Count;
+
+        private void Awake()
+        {
+            Instance = this;
+        }
+
+        private static bool IsServer => ZNet.instance != null && ZNet.instance.IsServer();
+
+        /// <summary>The NPC behind <paramref name="ai"/>, or null for ordinary creatures and on clients.</summary>
+        public TestVillager Get(MonsterAI ai)
+        {
+            if (_npcs.TryGetValue(ai, out TestVillager v))
+            {
+                return v;
+            }
+            if (!IsServer || _notNpcs.Contains(ai) || ai.m_nview == null || !ai.m_nview.IsValid())
+            {
+                return null;
+            }
+            if (!ai.m_nview.GetZDO().GetBool(NpcVars.IsNpc))
+            {
+                _notNpcs.Add(ai);
+                return null;
+            }
+            v = new TestVillager(new CreatureBody(ai));
+            _npcs.Add(ai, v);
+            Jotunn.Logger.LogInfo($"[npc {v.Id}] active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
+            return v;
+        }
+
+        public void TimedTick(TestVillager v, float dt)
+        {
+            _sw.Start();
+            v.FixedTick(dt);
+            _sw.Stop();
+        }
+
+        private void Update()
+        {
+            if (!IsServer || ZoneSystem.instance == null || !ZoneSystem.instance.LocationsGenerated)
+            {
+                return;
+            }
+            if (!_scanned)
+            {
+                _scanned = true;
+                RestoreAnchors();
+            }
+
+            _npcMsPerFrame.Add(_sw.Elapsed.TotalMilliseconds);
+            _frameMs.Add(Time.unscaledDeltaTime * 1000.0);
+            _sw.Reset();
+
+            ProcessPendingSpawns();
+
+            _pruneTimer += Time.unscaledDeltaTime;
+            if (_pruneTimer > 10f)
+            {
+                _pruneTimer = 0f;
+                Prune();
+            }
+            _statsTimer += Time.unscaledDeltaTime;
+            if (_statsTimer >= Config.StatsLogIntervalSeconds.Value)
+            {
+                _statsTimer = 0f;
+                Jotunn.Logger.LogInfo("[stats] " + StatsLine());
+                _npcMsPerFrame.Clear();
+                _frameMs.Clear();
+            }
+        }
+
+        /// <summary>Anchors are not saved separately: each saved NPC's home makes its zone an anchor again.</summary>
+        private void RestoreAnchors()
+        {
+            int found = 0;
+            foreach (ZDO zdo in FindNpcZdos())
+            {
+                found++;
+                Anchors.Add(zdo.GetVec3(NpcVars.Home, zdo.GetPosition()));
+            }
+            Jotunn.Logger.LogInfo($"[npc] restored {found} saved NPCs; anchors={Anchors.Points.Count}");
+        }
+
+        private static List<ZDO> FindNpcZdos()
+        {
+            int hash = Config.BodyPrefab.Value.GetStableHashCode();
+            var list = new List<ZDO>();
+            foreach (ZDO zdo in ZDOMan.instance.m_objectsByID.Values)
+            {
+                if (zdo.GetPrefab() == hash && zdo.GetBool(NpcVars.IsNpc))
+                {
+                    list.Add(zdo);
+                }
+            }
+            return list;
+        }
+
+        public void RequestSpawn(Vector3 pos, int count, long requester)
+        {
+            Anchors.Add(pos);
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 off = Random.insideUnitCircle * 3f;
+                _pendingSpawns.Add((pos + new Vector3(off.x, 0f, off.y), requester));
+            }
+        }
+
+        /// <summary>Spawns once the anchor's zone is loaded on the server, so the ground exists under the NPC.</summary>
+        private void ProcessPendingSpawns()
+        {
+            for (int i = _pendingSpawns.Count - 1; i >= 0; i--)
+            {
+                (Vector3 pos, long requester) = _pendingSpawns[i];
+                // The whole anchor area must be loaded, or the server destroys the new NPC again until it is.
+                if (!ZoneSystem.instance.IsZoneLoaded(pos) || !Anchors.IsAreaLoadedAt(pos))
+                {
+                    continue;
+                }
+                _pendingSpawns.RemoveAt(i);
+                GameObject prefab = ZNetScene.instance.GetPrefab(Config.BodyPrefab.Value);
+                if (prefab == null)
+                {
+                    Jotunn.Logger.LogError($"[npc] body prefab '{Config.BodyPrefab.Value}' not found");
+                    continue;
+                }
+                if (ZoneSystem.instance.GetSolidHeight(pos, out float h))
+                {
+                    pos.y = h;
+                }
+                GameObject go = Instantiate(prefab, pos + Vector3.up * 0.2f, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+                ZDO zdo = go.GetComponent<ZNetView>().GetZDO();
+                zdo.Set(NpcVars.IsNpc, true);
+                zdo.Set(NpcVars.Home, pos);
+                Jotunn.Logger.LogInfo($"[npc {zdo.m_uid}] spawned at {Anchors.Fmt(pos)}");
+                if (_pendingSpawns.Count == 0)
+                {
+                    Commands.Reply(requester, $"Spawned; NPCs now {CountAll()}");
+                }
+            }
+        }
+
+        public int CountAll() => FindNpcZdos().Count;
+
+        /// <summary>Destroys every test NPC, loaded or not, and all anchors.</summary>
+        public int ClearAll()
+        {
+            _pendingSpawns.Clear();
+            var zdos = FindNpcZdos();
+            foreach (ZDO zdo in zdos)
+            {
+                ZNetView view = ZNetScene.instance.FindInstance(zdo);
+                if (view != null)
+                {
+                    zdo.SetOwner(ZDOMan.GetSessionID());
+                    ZNetScene.instance.Destroy(view.gameObject);
+                }
+                else
+                {
+                    zdo.SetOwner(ZDOMan.GetSessionID());
+                    ZDOMan.instance.DestroyZDO(zdo);
+                }
+            }
+            _npcs.Clear();
+            _notNpcs.Clear();
+            Anchors.Clear();
+            return zdos.Count;
+        }
+
+        private void Prune()
+        {
+            var dead = new List<MonsterAI>();
+            foreach (var kv in _npcs)
+            {
+                if (kv.Key == null || !kv.Value.Body.IsValid)
+                {
+                    dead.Add(kv.Key);
+                }
+            }
+            foreach (MonsterAI ai in dead)
+            {
+                _npcs.Remove(ai);
+            }
+            _notNpcs.RemoveWhere(ai => ai == null);
+            if (dead.Count > 0)
+            {
+                Jotunn.Logger.LogInfo($"[npc] {dead.Count} unloaded or destroyed; active={_npcs.Count}");
+            }
+        }
+
+        public string StatsLine()
+        {
+            int notServerOwned = 0;
+            long me = ZDOMan.GetSessionID();
+            foreach (var v in _npcs.Values)
+            {
+                if (v.Body.IsValid && v.Body.Zdo.GetOwner() != me)
+                {
+                    notServerOwned++;
+                }
+            }
+            var sb = new StringBuilder();
+            sb.Append($"npcs={_npcs.Count} saved={CountAll()} anchors={Anchors.Points.Count} ");
+            sb.Append($"npcUpdateMs med={Percentile(_npcMsPerFrame, 0.5):0.000} p99={Percentile(_npcMsPerFrame, 0.99):0.000} ");
+            sb.Append($"frameMs med={Percentile(_frameMs, 0.5):0.0} p99={Percentile(_frameMs, 0.99):0.0} frames={_frameMs.Count} ");
+            sb.Append($"heapMB={System.GC.GetTotalMemory(false) / 1048576.0:0} rssMB={Process.GetCurrentProcess().WorkingSet64 / 1048576.0:0} ");
+            sb.Append($"instances={ZNetScene.instance.m_instances.Count} drops={DropCount} stuck={StuckCount} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
+            return sb.ToString();
+        }
+
+        private static double Percentile(List<double> values, double p)
+        {
+            if (values.Count == 0)
+            {
+                return 0;
+            }
+            var sorted = new List<double>(values);
+            sorted.Sort();
+            return sorted[Mathf.Clamp((int)(p * (sorted.Count - 1)), 0, sorted.Count - 1)];
+        }
+    }
+
+    /// <summary>On the server, runs our NPC logic instead of the creature's own AI for NPCs it owns.</summary>
+    [HarmonyPatch(typeof(MonsterAI), nameof(MonsterAI.UpdateAI))]
+    internal static class MonsterAIPatch
+    {
+        private static bool Prefix(MonsterAI __instance, float dt, ref bool __result)
+        {
+            NpcManager mgr = NpcManager.Instance;
+            if (mgr == null)
+            {
+                return true;
+            }
+            TestVillager v = mgr.Get(__instance);
+            if (v == null || !__instance.m_nview.IsOwner())
+            {
+                return true;
+            }
+            mgr.TimedTick(v, dt);
+            __result = true;
+            return false;
+        }
+    }
+}
