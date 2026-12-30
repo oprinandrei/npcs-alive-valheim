@@ -30,6 +30,7 @@ namespace NpcsAlive
         public static ConfigEntry<float> WeightChopLog;
         public static ConfigEntry<float> WeightFell;
         public static ConfigEntry<float> WeightMine;
+        public static ConfigEntry<float> WeightClearing;
         public static ConfigEntry<float> WeightDeliver;
         public static ConfigEntry<float> DistanceFalloff;
         public static ConfigEntry<bool> PrioritizeDrops;
@@ -93,6 +94,8 @@ namespace NpcsAlive
             WeightChopLog = f.Bind("Gatherer weights", "ChopLog", 0.9f, "Cutting a fallen log.");
             WeightFell = f.Bind("Gatherer weights", "Fell", 0.5f, "Felling a standing tree.");
             WeightMine = f.Bind("Gatherer weights", "Mine", 0.4f, "Mining a rock.");
+            WeightClearing = f.Bind("Gatherer weights", "Clearing", 3f,
+                "Multiplies Fell, ChopLog or Mine for a tree, log or rock standing on a planned, unbuilt part of the village; such targets are scored as if the stockpile needed them fully.");
             WeightDeliver = f.Bind("Gatherer weights", "Deliver", 1f, "Delivering, multiplied by how full the NPC is; always chosen when full.");
             PrioritizeDrops = f.Bind("Gatherer weights", "PrioritizeDrops", true,
                 "Before any scoring: pick up every dropped item in the work area, take it to the chests, then move items lying at the stockpile into chests. Only then fell, cut or mine. Off: everything is scored by the weights.");
