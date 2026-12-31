@@ -71,6 +71,13 @@ namespace NpcsAlive
         public static ConfigEntry<float> VillageRadius;
         public static ConfigEntry<int> HousesPerVillage;
         public static ConfigEntry<int> TowersPerVillage;
+        public static ConfigEntry<int> NpcsPerHouse;
+        public static ConfigEntry<int> NpcsPerStorage;
+        public static ConfigEntry<int> NpcsPerKitchen;
+        public static ConfigEntry<bool> BuildRoads;
+        public static ConfigEntry<bool> UpgradeHouses;
+        public static ConfigEntry<float> UpgradeShare;
+        public static ConfigEntry<int> UpgradesAtOnce;
         public static ConfigEntry<bool> BuildPalisade;
         public static ConfigEntry<float> MaxHeightDifference;
         public static ConfigEntry<int> MaxSpawnPerCommand;
@@ -155,9 +162,16 @@ namespace NpcsAlive
             RepairBelowHealth = f.Bind("Builder", "RepairBelowHealth", 0.5f,
                 "Builders repair pieces in their village below this share of full health (0-1), most damaged first, before building anything new. Repairs are free, as in vanilla.");
             FreeBuild = f.Bind("Debug", "FreeBuild", false, "Builders place pieces without paying their recipe.");
-            VillageRadius = f.Bind("Village", "VillageRadius", 35f, "Radius of a village's palisade around its anchor point, in metres; buildings go inside it.");
-            HousesPerVillage = f.Bind("Village", "HousesPerVillage", 4, "Houses in a village plan, besides the workbench, storage and kitchen.");
-            TowersPerVillage = f.Bind("Village", "TowersPerVillage", 4, "Watchtowers just inside the palisade.");
+            VillageRadius = f.Bind("Village", "VillageRadius", 35f, "Radius of a village's palisade around its anchor point, in metres; buildings go inside it. Grows in 8 m steps when the houses need more room.");
+            HousesPerVillage = f.Bind("Village", "HousesPerVillage", 4, "Fewest houses in a village plan, besides the workbench, storage and kitchen; a larger population gets more (NpcsPerHouse).");
+            TowersPerVillage = f.Bind("Village", "TowersPerVillage", 4, "Watchtowers just inside the palisade at VillageRadius; a wider palisade gets proportionally more.");
+            NpcsPerHouse = f.Bind("Village", "NpcsPerHouse", 2, "Villagers per house: a village with 10 NPCs plans max(HousesPerVillage, 5) houses.");
+            NpcsPerStorage = f.Bind("Village", "NpcsPerStorage", 10, "Another storage room for every this many villagers; 0 for just one.");
+            UpgradeHouses = f.Bind("Village", "UpgradeHouses", true, "Once every first building stands, builders replace some houses with bigger ones (two storeys, or an L with a kitchen wing): they take down what the new house does not reuse, then build it.");
+            UpgradeShare = f.Bind("Village", "UpgradeShare", 0.5f, "Share of house plots planned to get a bigger house later (0 to 1). Changes the plan of villages not yet built.");
+            UpgradesAtOnce = f.Bind("Village", "UpgradesAtOnce", 1, "Houses being replaced at the same time, so the village keeps most of its beds.");
+            BuildRoads = f.Bind("Village", "BuildRoads", true, "Builders make a paved road (hoe, costs stone) from the workbench to the gate and dirt paths from each finished building's door to it.");
+            NpcsPerKitchen = f.Bind("Village", "NpcsPerKitchen", 12, "Another kitchen for every this many villagers; 0 for just one.");
             BuildPalisade = f.Bind("Village", "BuildPalisade", true, "Plan a ring of stake walls with a gate around the village.");
             MaxHeightDifference = f.Bind("Village", "MaxHeightDifference", 2f,
                 "Largest height difference under a building, in metres; steeper plots are not used. The floor goes on the highest point, with posts below.");

@@ -60,12 +60,32 @@ namespace NpcsAlive.Npc
             int total = 0;
             for (int h = 0; h < count; h++)
             {
-                HouseStyle style = BuildingGenerator.RandomHouse(rng);
-                float halfW = style.Width * BuildingGenerator.Module / 2f;
+                // In turn: a first house, a round hut, a two-storey house, an L-shaped house.
+                HouseStyle style;
+                switch (h % 4)
+                {
+                    case 1:
+                        style = BuildingGenerator.RandomHouse(rng);
+                        style.Shape = HouseShape.Round;
+                        style.Yard = false;
+                        break;
+                    case 2:
+                        style = BuildingGenerator.RandomUpgrade(rng);
+                        style.Shape = HouseShape.Rect;
+                        break;
+                    case 3:
+                        style = BuildingGenerator.RandomUpgrade(rng);
+                        style.Shape = HouseShape.L;
+                        break;
+                    default:
+                        style = BuildingGenerator.RandomHouse(rng);
+                        break;
+                }
+                float halfW = style.TotalWidth * BuildingGenerator.Module / 2f;
                 var origin = new Vector3(x + halfW, near.y, near.z);
                 // Room to the next house: 4 to 16 m, at random.
                 x += 2f * halfW + 4f + (float)rng.NextDouble() * 12f;
-                total += PlaceBuilding(BuildingGenerator.House(style, Ground(origin, 0f, out origin, halfW, style.Depth), rng),
+                total += PlaceBuilding(BuildingGenerator.House(style, Ground(origin, 0f, out origin, halfW, style.TotalDepth), rng),
                     origin, 0f, $"house {style}");
             }
             return $"Preview of {count} houses: {total} pieces, in a row east of you. Styles and standing checks in the server log ([village]).";
