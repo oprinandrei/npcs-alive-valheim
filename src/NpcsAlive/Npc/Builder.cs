@@ -31,6 +31,8 @@ namespace NpcsAlive.Npc
         /// <summary>While the chests lack materials, the builder gathers them itself, as a gatherer would.</summary>
         private Gatherer _helper;
         private WearNTear _repair;
+        /// <summary>Failed walks per plan piece: after two, the piece is placed from wherever the builder got to.</summary>
+        private readonly Dictionary<int, int> _stuckOn = new Dictionary<int, int>();
         private bool _levelling;
         private int _levelBuilding, _levelIndex;
         private Vector3 _levelPoint;
@@ -183,7 +185,14 @@ namespace NpcsAlive.Npc
             }
             if ((_job == BuildJob.Build || _job == BuildJob.Fetch) && Time.time - _jobSince > _timeout)
             {
-                if (_job == BuildJob.Build && WorldScan.FlatSqr(_body.Position, Village.Items[_piece].Pos) < 64f)
+                int tries = 0;
+                if (_job == BuildJob.Build)
+                {
+                    _stuckOn.TryGetValue(_piece, out tries);
+                    _stuckOn[_piece] = ++tries;
+                }
+                float reach = tries >= 2 ? 20f : 8f;
+                if (_job == BuildJob.Build && WorldScan.FlatSqr(_body.Position, Village.Items[_piece].Pos) < reach * reach)
                 {
                     // Close enough to reach it with a long arm: placing does not need the exact spot.
                     Log($"cannot get right up to {Village.Items[_piece].Spec.Prefab}; placing it from here");

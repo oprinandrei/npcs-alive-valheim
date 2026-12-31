@@ -90,7 +90,25 @@ namespace NpcsAlive.Npc
         /// <summary>The server can write to a chest it owns that no player has open.</summary>
         public static bool IsUsable(Container c)
         {
-            return c != null && c.m_nview != null && c.m_nview.IsValid() && c.m_nview.IsOwner() && !c.IsInUse();
+            if (c == null || c.m_nview == null || !c.m_nview.IsValid())
+            {
+                return false;
+            }
+            ZDO zdo = c.m_nview.GetZDO();
+            if (!c.m_nview.IsOwner())
+            {
+                // A player who opened the chest owns it from then on. Once nobody has it open, the server takes it
+                // back, so the village can use its own chests again.
+                if (zdo.GetInt(ZDOVars.s_inUse) == 1)
+                {
+                    return false;
+                }
+                zdo.SetOwner(ZDOMan.GetSessionID());
+                // The chest's inventory loads from the ZDO the player saved it to.
+                c.Load();
+                return c.m_nview.IsOwner();
+            }
+            return !c.IsInUse();
         }
 
         /// <summary>Whether some usable chest here has room for one more <paramref name="prefab"/>.</summary>
