@@ -18,12 +18,15 @@ namespace NpcsAlive
 
         public static void AddConsoleCommands()
         {
-            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_spawn", "na_spawn [n] [gatherer|builder] - spawn n NPCs here (default 1 gatherer); this zone becomes an anchor; negative n removes that many of the role, nearest first"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_spawn", "na_spawn [n] [gatherer|builder|crafter] - spawn n NPCs here (default 1 gatherer); this zone becomes an anchor; negative n removes that many of the role, nearest first"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_stats", "na_stats - NPC count, update time and memory on the server"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_clear", "na_clear - delete all test NPCs and anchors"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_village",
                 "na_village | na_village preview village | preview [count] | preview stairs | preview clear - village plan for this zone; debug previews"));
-            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_anchors", "na_anchors - list anchors and your distance to each"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_anchors",
+                "na_anchors | na_anchors add | na_anchors remove [number] - list anchors with their NPCs; make this zone one; remove one without NPCs (default the nearest)"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_move",
+                "na_move [n] [gatherer|builder|crafter] - move the n nearest NPCs (default all) here with all they own; this zone becomes their anchor"));
         }
 
         public static void RegisterRpcs()
@@ -105,13 +108,13 @@ namespace NpcsAlive
                     string role = Gatherer.RoleName;
                     for (int a = 1; a < args.Length; a++)
                     {
-                        if (args[a] == Gatherer.RoleName || args[a] == Builder.RoleName)
+                        if (IsRole(args[a]))
                         {
                             role = args[a];
                         }
                         else if (!int.TryParse(args[a], out n))
                         {
-                            Reply(sender, "Usage: na_spawn [n] [gatherer|builder]");
+                            Reply(sender, "Usage: na_spawn [n] [gatherer|builder|crafter]");
                             return;
                         }
                     }
@@ -164,15 +167,75 @@ namespace NpcsAlive
                         Reply(sender, "Usage: na_village preview [count 1-10] | na_village preview clear");
                     }
                     break;
-                case "na_anchors":
-                    var lines = new List<string>();
-                    foreach (Vector3 a in Simulation.Anchors.Points)
+                case "na_move":
+                    int moving = 0;
+                    string who = null;
+                    for (int a = 1; a < args.Length; a++)
                     {
-                        lines.Add($"{Simulation.Anchors.Fmt(a)} {Vector3.Distance(a, pos):0} m");
+                        if (IsRole(args[a]))
+                        {
+                            who = args[a];
+                        }
+                        else if (!int.TryParse(args[a], out moving) || moving < 1)
+                        {
+                            Reply(sender, "Usage: na_move [n] [gatherer|builder|crafter]");
+                            return;
+                        }
                     }
-                    Reply(sender, lines.Count == 0 ? "No anchors." : string.Join("; ", lines));
+                    int moved = mgr.RequestMove(pos, moving, who, sender);
+                    Reply(sender, moved == 0
+                        ? $"No {who ?? "NPC"}s to move: none live outside this zone."
+                        : $"Moving {moved} NPCs here once the zone is loaded on the server. Their old chests and buildings stay behind.");
+                    break;
+                case "na_anchors":
+                    OnAnchors(sender, args, pos);
                     break;
             }
+        }
+
+        private static bool IsRole(string s) => s == Gatherer.RoleName || s == Builder.RoleName || s == Crafter.RoleName;
+
+        private static void OnAnchors(long sender, string[] args, Vector3 pos)
+        {
+            IReadOnlyList<Vector3> points = Simulation.Anchors.Points;
+            if (args.Length == 1)
+            {
+                var lines = new List<string>();
+                for (int i = 0; i < points.Count; i++)
+                {
+                    lines.Add($"#{i + 1} {Simulation.Anchors.Fmt(points[i])} {Vector3.Distance(points[i], pos):0} m, {NpcManager.Instance.Residents(points[i])} NPCs");
+                }
+                Reply(sender, lines.Count == 0 ? "No anchors." : string.Join("; ", lines));
+                return;
+            }
+            if (args[1] == "add" && args.Length == 2)
+            {
+                Reply(sender, Simulation.Anchors.Add(pos)
+                    ? "This zone is now an anchor. It is only saved once NPCs live here (na_spawn or na_move)."
+                    : "This zone already is an anchor.");
+                return;
+            }
+            int number = 0;
+            if (args[1] != "remove" || args.Length > 3 || (args.Length == 3 && !int.TryParse(args[2], out number)))
+            {
+                Reply(sender, "Usage: na_anchors | na_anchors add | na_anchors remove [number]");
+                return;
+            }
+            int index = args.Length == 3 ? number - 1 : Simulation.Anchors.Nearest(pos);
+            if (index < 0 || index >= points.Count)
+            {
+                Reply(sender, points.Count == 0 ? "No anchors." : $"No anchor #{number}; there are {points.Count}.");
+                return;
+            }
+            Vector3 anchor = points[index];
+            int residents = NpcManager.Instance.Residents(anchor);
+            if (residents > 0)
+            {
+                Reply(sender, $"Anchor #{index + 1} at {Simulation.Anchors.Fmt(anchor)} has {residents} NPCs. Move them with na_move from their new place, or remove them with na_spawn -n [role], then try again.");
+                return;
+            }
+            Simulation.Anchors.RemoveAt(index);
+            Reply(sender, $"Removed anchor #{index + 1} at {Simulation.Anchors.Fmt(anchor)}. Buildings and chests there stay.");
         }
 
         private sealed class ServerCommand : ConsoleCommand

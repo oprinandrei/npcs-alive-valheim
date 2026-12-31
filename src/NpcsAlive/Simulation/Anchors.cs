@@ -35,6 +35,29 @@ namespace NpcsAlive.Simulation
             return true;
         }
 
+        /// <summary>Stops simulating an anchor's zone; its objects unload and stay in the world save.</summary>
+        public static void RemoveAt(int index)
+        {
+            Vector3 p = s_points[index];
+            s_points.RemoveAt(index);
+            s_loaded.RemoveAt(index);
+            Jotunn.Logger.LogInfo($"[anchor] removed zone {ZoneSystem.GetZone(p)} at {Fmt(p)}; anchors={s_points.Count}");
+        }
+
+        /// <summary>The anchor closest to <paramref name="pos"/>, or -1.</summary>
+        public static int Nearest(Vector3 pos)
+        {
+            int best = -1;
+            for (int i = 0; i < s_points.Count; i++)
+            {
+                if (best < 0 || Vector3.Distance(s_points[i], pos) < Vector3.Distance(s_points[best], pos))
+                {
+                    best = i;
+                }
+            }
+            return best;
+        }
+
         public static void Clear()
         {
             s_points.Clear();
