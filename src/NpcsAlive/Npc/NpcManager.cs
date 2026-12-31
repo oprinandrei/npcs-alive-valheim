@@ -89,6 +89,7 @@ namespace NpcsAlive.Npc
             }
             EnsureName(ai.m_nview.GetZDO());
             var body = new CreatureBody(ai);
+            NpcLook.Apply(body);
             v = body.Zdo.GetString(NpcVars.Role, Gatherer.RoleName) == Builder.RoleName ? (INpcRole)new Builder(body) : new Gatherer(body);
             _npcs.Add(ai, v);
             Jotunn.Logger.LogInfo($"[npc {v.Id} {v.Name}] {v.Role} active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
@@ -221,7 +222,16 @@ namespace NpcsAlive.Npc
                 {
                     pos.y = h;
                 }
-                GameObject go = Instantiate(prefab, pos + Vector3.up * 0.2f, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+                GameObject go;
+                NpcLook.Spawning = true;
+                try
+                {
+                    go = Instantiate(prefab, pos + Vector3.up * 0.2f, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+                }
+                finally
+                {
+                    NpcLook.Spawning = false;
+                }
                 ZDO zdo = go.GetComponent<ZNetView>().GetZDO();
                 zdo.Set(NpcVars.IsNpc, true);
                 zdo.Set(NpcVars.Home, pos);

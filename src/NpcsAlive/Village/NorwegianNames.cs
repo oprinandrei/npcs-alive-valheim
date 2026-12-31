@@ -106,6 +106,9 @@ namespace NpcsAlive.Village
             return father.EndsWith("s") ? father + "en" : father + "sen";
         }
 
+        /// <summary>Whether a name from <see cref="Generate"/> starts with a woman's first name.</summary>
+        public static bool IsFemale(string name) => Array.IndexOf(Female, name.Split(' ')[0]) >= 0;
+
         private static string Pick(Random rng, string[] list) => list[rng.Next(list.Length)];
     }
 }

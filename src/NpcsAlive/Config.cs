@@ -6,6 +6,10 @@ namespace NpcsAlive
     internal static class Config
     {
         public static ConfigEntry<string> BodyPrefab;
+        public static ConfigEntry<string> MaleClothes;
+        public static ConfigEntry<string> FemaleClothes;
+        public static ConfigEntry<string> LegClothes;
+        public static ConfigEntry<float> BeardChance;
         public static ConfigEntry<float> WanderRadius;
         public static ConfigEntry<float> DecisionIntervalMin;
         public static ConfigEntry<float> DecisionIntervalMax;
@@ -74,7 +78,15 @@ namespace NpcsAlive
 
         public static void Bind(ConfigFile f)
         {
-            BodyPrefab = f.Bind("NPC", "BodyPrefab", "Skeleton", "Vanilla creature prefab used as the NPC body.");
+            // Was "BodyPrefab" with default Skeleton; renamed so config files saved with that default get the new one.
+            BodyPrefab = f.Bind("NPC", "Body", "FallenWarrior",
+                "Vanilla creature prefab used as the NPC body. FallenWarrior has the player's model and is given a human look. Run na_clear before changing it: NPCs with another body are no longer found.");
+            MaleClothes = f.Bind("Look", "MaleClothes", "ArmorTunic1,ArmorTunic2,ArmorTunic3,ArmorTunic4,ArmorTunic5,ArmorTunic6,ArmorTunic7,ArmorTunic8,ArmorTunic9,ArmorTunic10",
+                "Chest items new male NPCs choose from. An NPC keeps what it chose.");
+            FemaleClothes = f.Bind("Look", "FemaleClothes", "ArmorDress1,ArmorDress2,ArmorDress3,ArmorDress4,ArmorDress5,ArmorDress6,ArmorDress7,ArmorDress8,ArmorDress9,ArmorDress10",
+                "Chest items new female NPCs choose from.");
+            LegClothes = f.Bind("Look", "LegClothes", "ArmorRagsLegs,ArmorLeatherLegs", "Leg items new NPCs choose from.");
+            BeardChance = f.Bind("Look", "BeardChance", 0.6f, "Share of new male NPCs with a beard (0-1).");
             WanderRadius = f.Bind("NPC", "WanderRadius", 10f, "How far from home the NPC walks when it has nothing to do, in metres.");
             DecisionIntervalMin = f.Bind("NPC", "DecisionIntervalMin", 1f, "Shortest time between decisions, in seconds.");
             DecisionIntervalMax = f.Bind("NPC", "DecisionIntervalMax", 2f, "Longest time between decisions, in seconds.");

@@ -15,6 +15,8 @@ namespace NpcsAlive.Npc
         public const string Name = "na_name";
         /// <summary>What the NPC carries, as "Wood:12,FineWood:3".</summary>
         public const string Carried = "na_carried";
+        /// <summary>The clothes it wears, as "ArmorTunic3,ArmorRagsLegs"; also marks that its look was chosen.</summary>
+        public const string Clothes = "na_clothes";
     }
 
     /// <summary>

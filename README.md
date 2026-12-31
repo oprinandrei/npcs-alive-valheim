@@ -60,6 +60,7 @@ docker compose exec valheim supervisorctl restart valheim-server
 | Update Valheim and BepInEx | `docker compose restart` |
 | Read the BepInEx log | `docker compose exec valheim cat /opt/valheim/bepinex/BepInEx/LogOutput.log` |
 | Add another mod | Put its DLL in `server/plugins/` and restart the server |
+| Use `spawn`, `fly` and other cheats as admin | Set `ADMIN_STEAM_ID`, then put `ServerDevcommands.dll` from [Server Devcommands](https://thunderstore.io/c/valheim/p/JereKuusela/Server_devcommands/) (tested to load: 1.120.0) in `server/plugins/` and restart the server. The admin's own game needs the same DLL in `BepInEx/plugins/`: Valheim refuses these commands in the player's game, before the server sees them |
 | Become admin, change the password, allow LAN players | Copy `.env.example` to `.env`, edit it, then `docker compose up -d` |
 
 ## Layout

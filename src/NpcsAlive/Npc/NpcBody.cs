@@ -3,8 +3,8 @@ using UnityEngine;
 namespace NpcsAlive.Npc
 {
     /// <summary>
-    /// What the NPC logic needs from the in-game body. A vanilla skeleton for now; later phases swap in a
-    /// human-looking body by adding another implementation, without touching the logic.
+    /// What the NPC logic needs from the in-game body. A vanilla creature with the player's model for
+    /// now (see NpcLook); another kind of body is another implementation, without touching the logic.
     /// </summary>
     internal interface INpcBody
     {
@@ -42,6 +42,12 @@ namespace NpcsAlive.Npc
         {
             _ai = ai;
             _humanoid = ai.GetComponent<Humanoid>();
+            if (ai.m_pathAgentType == Pathfinding.AgentType.Humanoid)
+            {
+                // FallenWarrior swims; NPCs walk round water instead.
+                ai.m_pathAgentType = Pathfinding.AgentType.HumanoidNoSwim;
+                ai.m_avoidWater = true;
+            }
         }
 
         public bool IsValid => _ai != null && _ai.m_nview != null && _ai.m_nview.IsValid();
@@ -61,21 +67,7 @@ namespace NpcsAlive.Npc
             {
                 return true;
             }
-            // Reuse the copy already in the inventory, so switching tools does not pile up new ones.
-            Inventory inv = _humanoid.GetInventory();
-            ItemDrop.ItemData item = null;
-            foreach (ItemDrop.ItemData it in inv.GetAllItems())
-            {
-                if (it.m_dropPrefab != null && it.m_dropPrefab.name == itemPrefab)
-                {
-                    item = it;
-                    break;
-                }
-            }
-            if (item == null)
-            {
-                item = inv.AddItem(itemPrefab, 1, 1, 0, 0L, "", false);
-            }
+            ItemDrop.ItemData item = GetItem(itemPrefab);
             if (item == null)
             {
                 return false;
@@ -84,7 +76,29 @@ namespace NpcsAlive.Npc
             {
                 _humanoid.UnequipItem(current, false);
             }
-            return _humanoid.EquipItem(item);
+            // No equip effect: bodies with the player's model would play it at every tool change.
+            return _humanoid.EquipItem(item, false);
+        }
+
+        /// <summary>Puts on a piece of clothing or armour from its prefab name.</summary>
+        public bool Wear(string itemPrefab)
+        {
+            ItemDrop.ItemData item = _humanoid != null ? GetItem(itemPrefab) : null;
+            return item != null && (_humanoid.IsItemEquiped(item) || _humanoid.EquipItem(item, false));
+        }
+
+        /// <summary>The copy already in the inventory, so switching tools does not pile up new ones, else a new one.</summary>
+        private ItemDrop.ItemData GetItem(string itemPrefab)
+        {
+            Inventory inv = _humanoid.GetInventory();
+            foreach (ItemDrop.ItemData it in inv.GetAllItems())
+            {
+                if (it.m_dropPrefab != null && it.m_dropPrefab.name == itemPrefab)
+                {
+                    return it;
+                }
+            }
+            return inv.AddItem(itemPrefab, 1, 1, 0, 0L, "", false);
         }
 
         public bool MoveTo(float dt, Vector3 target, float range)
