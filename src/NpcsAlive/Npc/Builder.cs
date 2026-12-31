@@ -30,6 +30,7 @@ namespace NpcsAlive.Npc
         private bool _announcedDone;
         /// <summary>While the chests lack materials, the builder gathers them itself, as a gatherer would.</summary>
         private Gatherer _helper;
+        private WearNTear _repair;
         private readonly List<(float at, ZDOID id, int piece)> _checks = new List<(float, ZDOID, int)>();
 
         public Builder(INpcBody body)
@@ -54,7 +55,7 @@ namespace NpcsAlive.Npc
         public ZDOID Id { get; }
         public string Name { get; }
         public string Role => RoleName;
-        public string JobText => _helper != null ? "Gather" : _job == BuildJob.Build && _piece >= 0 ? $"Build {Village.Items[_piece].Spec.Prefab}" : _job.ToString();
+        public string JobText => _helper != null ? "Gather" : _repair != null ? "Repair" : _job == BuildJob.Build && _piece >= 0 ? $"Build {Village.Items[_piece].Spec.Prefab}" : _job.ToString();
 
         public int CarriedCount
         {
@@ -119,6 +120,11 @@ namespace NpcsAlive.Npc
                 _decisionTimer = Random.Range(Config.DecisionIntervalMin.Value, Config.DecisionIntervalMax.Value);
                 Decide();
             }
+            if (_repair != null)
+            {
+                TickRepair(dt);
+                return;
+            }
             switch (_job)
             {
                 case BuildJob.Build:
@@ -162,6 +168,11 @@ namespace NpcsAlive.Npc
 
         private void Decide()
         {
+            if (_repair != null)
+            {
+                // TickRepair finishes or gives up on its own.
+                return;
+            }
             if ((_job == BuildJob.Build || _job == BuildJob.Fetch) && Time.time - _jobSince > _timeout)
             {
                 if (_job == BuildJob.Build && WorldScan.FlatSqr(_body.Position, Village.Items[_piece].Pos) < 64f)
@@ -183,6 +194,18 @@ namespace NpcsAlive.Npc
             }
 
             VillageProgress v = Village;
+            // Repairs come first: a damaged wall is worth more than a new one. Vanilla repairs cost nothing.
+            WearNTear damaged = v.NextRepair();
+            if (damaged != null)
+            {
+                v.ClaimRepair(damaged);
+                _repair = damaged;
+                _hammer = Config.BuildSecondsPerPiece.Value;
+                Start(BuildJob.Build, Vector3.Distance(_body.Position, damaged.transform.position));
+                _body.Equip(Config.BuilderToolPrefab.Value);
+                Log($"repairing {damaged.name} at {damaged.GetHealthPercentage():P0} health");
+                return;
+            }
             int next = v.Next(Id);
             Dictionary<string, int> cost = next >= 0 ? Cost(v.Items[next].Spec.Prefab) : null;
             bool carrying = next >= 0 && Covers(_carried, cost);
@@ -224,6 +247,47 @@ namespace NpcsAlive.Npc
                     }
                     break;
             }
+        }
+
+        private void TickRepair(float dt)
+        {
+            if (_repair == null || Time.time - _jobSince > _timeout)
+            {
+                EndRepair(false);
+                return;
+            }
+            Vector3 spot = _repair.transform.position;
+            bool near = WorldScan.FlatSqr(_body.Position, spot) < 6f * 6f;
+            spot.y = ZoneSystem.instance.GetGroundHeight(spot);
+            if (_body.MoveTo(dt, spot, Config.BuildRange.Value) || near)
+            {
+                _body.Face(_repair.transform.position);
+                _hammer -= dt;
+                if (_hammer <= 0f)
+                {
+                    EndRepair(_repair.Repair());
+                }
+            }
+        }
+
+        private void EndRepair(bool done)
+        {
+            if (_repair != null)
+            {
+                Village.ReleaseRepair(_repair);
+                if (done)
+                {
+                    NpcManager.Instance.Repairs++;
+                    Log($"repaired {_repair.name}");
+                }
+                else
+                {
+                    Log($"gave up repairing {(_repair != null ? _repair.name : "a piece")}");
+                }
+            }
+            _repair = null;
+            _job = BuildJob.None;
+            _decisionTimer = 0f;
         }
 
         /// <summary>

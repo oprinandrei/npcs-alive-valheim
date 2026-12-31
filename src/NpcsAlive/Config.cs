@@ -56,6 +56,7 @@ namespace NpcsAlive
         public static ConfigEntry<float> BuildSecondsPerPiece;
         public static ConfigEntry<float> BuildRange;
         public static ConfigEntry<bool> FreeBuild;
+        public static ConfigEntry<float> RepairBelowHealth;
         public static ConfigEntry<string> PlanTestAt;
         public static ConfigEntry<float> VillageRadius;
         public static ConfigEntry<int> HousesPerVillage;
@@ -123,6 +124,8 @@ namespace NpcsAlive
             BuilderToolPrefab = f.Bind("Builder", "BuilderToolPrefab", "Hammer", "Item prefab a builder holds.");
             BuildSecondsPerPiece = f.Bind("Builder", "BuildSecondsPerPiece", 3f, "Seconds of hammering before a piece appears.");
             BuildRange = f.Bind("Builder", "BuildRange", 2.5f, "How close a builder walks to a piece's spot before hammering, in metres.");
+            RepairBelowHealth = f.Bind("Builder", "RepairBelowHealth", 0.5f,
+                "Builders repair pieces in their village below this share of full health (0-1), most damaged first, before building anything new. Repairs are free, as in vanilla.");
             FreeBuild = f.Bind("Debug", "FreeBuild", false, "Builders place pieces without paying their recipe.");
             VillageRadius = f.Bind("Village", "VillageRadius", 35f, "Radius of a village's palisade around its anchor point, in metres; buildings go inside it.");
             HousesPerVillage = f.Bind("Village", "HousesPerVillage", 4, "Houses in a village plan, besides the workbench, storage and kitchen.");

@@ -136,18 +136,25 @@ namespace NpcsAlive.Npc
             // Loaded pieces near the village, by prefab.
             float r = Config.VillageRadius.Value + 10f;
             var byPrefab = new Dictionary<string, List<Vector3>>();
-            foreach (ZNetView view in ZNetScene.instance.m_instances.Values)
+            var damaged = _damaged;
+            damaged.Clear();
+            // Vanilla's list of every loaded building piece: far shorter than all instances.
+            foreach (WearNTear wnt in WearNTear.s_allInstances)
             {
-                if (view == null || !view.TryGetComponent(out Piece _))
+                if (wnt == null)
                 {
                     continue;
                 }
-                Vector3 p = view.transform.position;
+                Vector3 p = wnt.transform.position;
                 if (WorldScan.FlatSqr(p, Center) > r * r)
                 {
                     continue;
                 }
-                string name = WorldScan.PrefabName(view.gameObject);
+                if (wnt.GetHealthPercentage() < Config.RepairBelowHealth.Value)
+                {
+                    damaged.Add(wnt);
+                }
+                string name = WorldScan.PrefabName(wnt.gameObject);
                 if (!byPrefab.TryGetValue(name, out List<Vector3> list))
                 {
                     byPrefab[name] = list = new List<Vector3>();
@@ -196,6 +203,41 @@ namespace NpcsAlive.Npc
                 }
             }
         }
+
+        /// <summary>Damaged pieces in the village (any piece, also players'), from the last refresh.</summary>
+        private readonly List<WearNTear> _damaged = new List<WearNTear>();
+        private readonly HashSet<WearNTear> _repairClaims = new HashSet<WearNTear>();
+
+        /// <summary>The most damaged piece no other builder is repairing, or null.</summary>
+        public WearNTear NextRepair()
+        {
+            WearNTear best = null;
+            float worst = float.MaxValue;
+            foreach (WearNTear w in _damaged)
+            {
+                if (w == null || _repairClaims.Contains(w))
+                {
+                    continue;
+                }
+                float h = w.GetHealthPercentage();
+                if (h < Config.RepairBelowHealth.Value && h < worst)
+                {
+                    worst = h;
+                    best = w;
+                }
+            }
+            return best;
+        }
+
+        public void ClaimRepair(WearNTear w) => _repairClaims.Add(w);
+
+        public void ReleaseRepair(WearNTear w)
+        {
+            _repairClaims.Remove(w);
+            _damaged.Remove(w);
+        }
+
+        public int DamagedCount => _damaged.Count;
 
         private readonly Dictionary<string, int> _remaining = new Dictionary<string, int>();
 
@@ -287,7 +329,7 @@ namespace NpcsAlive.Npc
             {
                 parts.Add($"{Plan.Buildings[b].Name} {built[b]}/{total[b]}");
             }
-            return $"Built {BuiltCount}/{Items.Count} pieces ({FailedCount} failed): " + string.Join(", ", parts) + ".";
+            return $"Built {BuiltCount}/{Items.Count} pieces ({FailedCount} failed, {DamagedCount} damaged): " + string.Join(", ", parts) + ".";
         }
     }
 }

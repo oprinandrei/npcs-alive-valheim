@@ -35,6 +35,7 @@ namespace NpcsAlive.Npc
         public long PiecesBuilt;
         public long PiecesFailed;
         public long MaterialsWaiting;
+        public long Repairs;
         public long Deaths;
         public long ItemsPicked;
         public long ItemsDelivered;
@@ -356,7 +357,7 @@ namespace NpcsAlive.Npc
             sb.Append($"npcUpdateMs med={Percentile(_npcMsPerFrame, 0.5):0.000} p99={Percentile(_npcMsPerFrame, 0.99):0.000} ");
             sb.Append($"frameMs med={Percentile(_frameMs, 0.5):0.0} p99={Percentile(_frameMs, 0.99):0.0} frames={_frameMs.Count} ");
             sb.Append($"heapMB={System.GC.GetTotalMemory(false) / 1048576.0:0} rssMB={Process.GetCurrentProcess().WorkingSet64 / 1048576.0:0} ");
-            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={WorldScan.Count(WorldScan.Kind.Tree)} logs={WorldScan.Count(WorldScan.Kind.Log)} rocks={WorldScan.Count(WorldScan.Kind.Rock)} pickables={WorldScan.Count(WorldScan.Kind.Pickable)} items={WorldScan.Count(WorldScan.Kind.Item)} chests={WorldScan.Chests.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} mined={RocksMined} taken={PickablesTaken} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} inChests={ItemsInChests} chestsPlaced={ChestsPlaced} jobs={JobCounts()} stuck={StuckCount} builders={Builders()} piecesBuilt={PiecesBuilt} piecesFailed={PiecesFailed} materialsWaiting={MaterialsWaiting} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
+            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={WorldScan.Count(WorldScan.Kind.Tree)} logs={WorldScan.Count(WorldScan.Kind.Log)} rocks={WorldScan.Count(WorldScan.Kind.Rock)} pickables={WorldScan.Count(WorldScan.Kind.Pickable)} items={WorldScan.Count(WorldScan.Kind.Item)} chests={WorldScan.Chests.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} mined={RocksMined} taken={PickablesTaken} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} inChests={ItemsInChests} chestsPlaced={ChestsPlaced} jobs={JobCounts()} stuck={StuckCount} builders={Builders()} piecesBuilt={PiecesBuilt} piecesFailed={PiecesFailed} materialsWaiting={MaterialsWaiting} repairs={Repairs} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
             return sb.ToString();
         }
 
