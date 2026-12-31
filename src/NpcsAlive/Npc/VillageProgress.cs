@@ -30,6 +30,8 @@ namespace NpcsAlive.Npc
         public readonly Vector3 Center;
         public readonly List<Item> Items = new List<Item>();
         private readonly bool[] _built;
+        /// <summary>Items of building b are _first[b] up to _first[b + 1].</summary>
+        private readonly int[] _first;
         /// <summary>Pieces that broke right after placing; not tried again until the server restarts.</summary>
         private readonly HashSet<int> _failed = new HashSet<int>();
         /// <summary>Piece index → builder working on it, so two builders take different pieces.</summary>
@@ -37,16 +39,31 @@ namespace NpcsAlive.Npc
         private float _nextRefresh;
 
         public int BuiltCount { get; private set; }
-        /// <summary>Every piece built or given up on.</summary>
-        public bool Complete => BuiltCount + _failed.Count >= Items.Count;
+        /// <summary>Every building finished (a replaced one counts once its replacement is).</summary>
+        public bool Complete
+        {
+            get
+            {
+                for (int b = 0; b < Plan.Buildings.Count; b++)
+                {
+                    if (!BuildingDone(b))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
         public int FailedCount => _failed.Count;
 
         private VillageProgress(Vector3 center)
         {
             Center = center;
             Plan = VillageSite.PlanAt(center);
+            _first = new int[Plan.Buildings.Count + 1];
             for (int b = 0; b < Plan.Buildings.Count; b++)
             {
+                _first[b] = Items.Count;
                 PlannedBuilding pb = Plan.Buildings[b];
                 var origin = new Vector3(pb.X, pb.Y, pb.Z);
                 foreach (PieceSpec s in pb.Pieces)
@@ -55,7 +72,44 @@ namespace NpcsAlive.Npc
                     Items.Add(new Item { Building = b, Spec = s, Pos = pos, Rot = rot });
                 }
             }
+            _first[Plan.Buildings.Count] = Items.Count;
             _built = new bool[Items.Count];
+            _roadDone = new bool[Plan.Roads.Count];
+            _started = new bool[Plan.Buildings.Count];
+            _reused = new bool[Items.Count];
+            for (int u = 0; u < Plan.Buildings.Count; u++)
+            {
+                int old = Plan.Buildings[u].Replaces;
+                if (old < 0)
+                {
+                    continue;
+                }
+                // Pieces of the old house the new one has at the same spot stay up.
+                for (int i = _first[old]; i < _first[old + 1]; i++)
+                {
+                    for (int k = _first[u]; k < _first[u + 1]; k++)
+                    {
+                        if (Items[k].Spec.Prefab == Items[i].Spec.Prefab && (Items[k].Pos - Items[i].Pos).sqrMagnitude < Match * Match)
+                        {
+                            _reused[i] = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (VillageSite.FindMarker(center, out ZDO marker))
+            {
+                byte[] up = marker.GetByteArray(RebuiltVar);
+                for (int b = 0; up != null && b < _started.Length && b / 8 < up.Length; b++)
+                {
+                    _started[b] = Plan.Buildings[b].Replaces >= 0 && (up[b / 8] & (1 << (b % 8))) != 0;
+                }
+                byte[] bits = marker.GetByteArray(RoadsVar);
+                for (int i = 0; bits != null && i < _roadDone.Length && i / 8 < bits.Length; i++)
+                {
+                    _roadDone[i] = (bits[i / 8] & (1 << (i % 8))) != 0;
+                }
+            }
             for (int b = 0; b < Plan.Buildings.Count; b++)
             {
                 PlannedBuilding pb = Plan.Buildings[b];
@@ -121,7 +175,7 @@ namespace NpcsAlive.Npc
             PlannedBuilding pb = Plan.Buildings[b];
             // The palisade is planned around the centre; its pieces lie on a ring of the village radius.
             var center = new Vector3(pb.X, 0f, pb.Z);
-            float r = pb.Name == "palisade" ? Config.VillageRadius.Value + 3f : 16f;
+            float r = pb.Name == "palisade" ? Plan.Radius + 3f : 16f;
             bool clear = true;
             foreach (WorldScan.Kind k in s_obstacles)
             {
@@ -148,7 +202,7 @@ namespace NpcsAlive.Npc
         {
             for (int b = 0; b < Plan.Buildings.Count; b++)
             {
-                if (Plan.Buildings[b].Name != "storage")
+                if (!Plan.Buildings[b].Name.StartsWith("storage"))
                 {
                     continue;
                 }
@@ -175,9 +229,26 @@ namespace NpcsAlive.Npc
                 s_villages[c] = v;
                 Jotunn.Logger.LogInfo($"[village] {VillageSite.Summary(v.Plan)}");
             }
+            else if (Time.time >= v._nextPopulationCheck)
+            {
+                // More villagers than the plan was made for: plan again. Buildings are appended, so the ones
+                // already planned (and built) stay where they are, unless the palisade had to grow.
+                v._nextPopulationCheck = Time.time + 10f;
+                int pop = VillageSite.Population(c);
+                if (pop > v.Plan.Population)
+                {
+                    var grown = new VillageProgress(c);
+                    s_villages[c] = grown;
+                    VillageSite.SavePopulation(c, pop);
+                    Jotunn.Logger.LogInfo($"[village] population {v.Plan.Population} -> {pop}, planned again: {VillageSite.Summary(grown.Plan)}");
+                    v = grown;
+                }
+            }
             v.RefreshIfDue();
             return v;
         }
+
+        private float _nextPopulationCheck;
 
         private readonly List<List<Vector3>> _levelPoints = new List<List<Vector3>>();
         /// <summary>Passes made at each point; vanilla levelling moves the ground at most 1 m per pass.</summary>
@@ -249,8 +320,8 @@ namespace NpcsAlive.Npc
             }
             _nextRefresh = Time.time + RefreshSeconds;
             // Loaded pieces near the village, by prefab.
-            float r = Config.VillageRadius.Value + 10f;
-            var byPrefab = new Dictionary<string, List<Vector3>>();
+            float r = Plan.Radius + 10f;
+            var byPrefab = new Dictionary<string, List<(Vector3, WearNTear)>>();
             var damaged = _damaged;
             damaged.Clear();
             // Vanilla's list of every loaded building piece: far shorter than all instances.
@@ -270,23 +341,25 @@ namespace NpcsAlive.Npc
                     damaged.Add(wnt);
                 }
                 string name = WorldScan.PrefabName(wnt.gameObject);
-                if (!byPrefab.TryGetValue(name, out List<Vector3> list))
+                if (!byPrefab.TryGetValue(name, out List<(Vector3, WearNTear)> list))
                 {
-                    byPrefab[name] = list = new List<Vector3>();
+                    byPrefab[name] = list = new List<(Vector3, WearNTear)>();
                 }
-                list.Add(p);
+                list.Add((p, wnt));
             }
             int built = 0;
+            _standing.Clear();
             for (int i = 0; i < Items.Count; i++)
             {
                 _built[i] = false;
-                if (byPrefab.TryGetValue(Items[i].Spec.Prefab, out List<Vector3> list))
+                if (byPrefab.TryGetValue(Items[i].Spec.Prefab, out List<(Vector3 pos, WearNTear wnt)> list))
                 {
-                    foreach (Vector3 p in list)
+                    foreach ((Vector3 p, WearNTear wnt) in list)
                     {
                         if ((p - Items[i].Pos).sqrMagnitude < Match * Match)
                         {
                             _built[i] = true;
+                            _standing[i] = wnt;
                             built++;
                             break;
                         }
@@ -299,9 +372,14 @@ namespace NpcsAlive.Npc
             _soon.Clear();
             _plot.Clear();
             int soonLeft = Config.DemandPieces.Value;
+            var retired = new bool[Plan.Buildings.Count];
+            for (int b = 0; b < retired.Length; b++)
+            {
+                retired[b] = Retired(b);
+            }
             for (int i = 0; i < Items.Count; i++)
             {
-                if (_built[i] || _failed.Contains(i))
+                if (_built[i] || _failed.Contains(i) || retired[Items[i].Building])
                 {
                     continue;
                 }
@@ -324,6 +402,28 @@ namespace NpcsAlive.Npc
                         _soon[kv.Key] = m + kv.Value;
                     }
                 }
+            }
+            AddRoadNeeds();
+        }
+
+        private void AddRoadNeeds()
+        {
+            if (!Config.BuildRoads.Value)
+            {
+                return;
+            }
+            int paved = 0;
+            for (int i = 0; i < _roadDone.Length; i++)
+            {
+                if (!_roadDone[i] && Plan.Roads[i].Paved)
+                {
+                    paved++;
+                }
+            }
+            foreach (KeyValuePair<string, int> kv in Terrain.RoadCost(true))
+            {
+                _remaining.TryGetValue(kv.Key, out int n);
+                _remaining[kv.Key] = n + kv.Value * paved;
             }
         }
 
@@ -383,20 +483,331 @@ namespace NpcsAlive.Npc
             return n;
         }
 
-        /// <summary>
-        /// The next piece to build: buildings in plan order (workbench first), each finished before the next starts,
-        /// pieces in build order; not built, not failed, not taken by another builder. -1 when the village is done.
-        /// </summary>
-        public int Next(ZDOID builder)
+        public const string RoadsVar = "na_village_roads";
+        public const string RebuiltVar = "na_village_rebuilt";
+        /// <summary>Replacement buildings begun: from then on the old building is taken down, not rebuilt. Saved on the workbench.</summary>
+        private readonly bool[] _started;
+        /// <summary>Pieces of a replaced building that its replacement keeps.</summary>
+        private readonly bool[] _reused;
+        /// <summary>The standing piece of each built item, from the last refresh.</summary>
+        private readonly Dictionary<int, WearNTear> _standing = new Dictionary<int, WearNTear>();
+
+        /// <summary>Building <paramref name="b"/> is being or has been replaced.</summary>
+        public bool Retired(int b)
         {
-            for (int i = 0; i < Items.Count; i++)
+            for (int u = 0; u < Plan.Buildings.Count; u++)
             {
-                if (_built[i] || _failed.Contains(i))
+                if (Plan.Buildings[u].Replaces == b && _started[u])
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// A replacement may start once every other building stands, with at most UpgradesAtOnce under way.
+        /// </summary>
+        private bool CanStartReplacement()
+        {
+            if (!Config.UpgradeHouses.Value)
+            {
+                return false;
+            }
+            int underway = 0;
+            for (int b = 0; b < Plan.Buildings.Count; b++)
+            {
+                bool replacement = Plan.Buildings[b].Replaces >= 0;
+                if (replacement && _started[b] && !BuildingDone(b))
+                {
+                    underway++;
+                }
+                else if (!replacement && !BuildingDone(b))
+                {
+                    return false;
+                }
+            }
+            return underway < Config.UpgradesAtOnce.Value;
+        }
+
+        private void StartReplacement(int u)
+        {
+            _started[u] = true;
+            Jotunn.Logger.LogInfo($"[village] replacing {Plan.Buildings[Plan.Buildings[u].Replaces].Name} with {Plan.Buildings[u].Style}");
+            if (VillageSite.FindMarker(Center, out ZDO marker))
+            {
+                var bits = new byte[(_started.Length + 7) / 8];
+                for (int k = 0; k < _started.Length; k++)
+                {
+                    if (_started[k])
+                    {
+                        bits[k / 8] |= (byte)(1 << (k % 8));
+                    }
+                }
+                if (!marker.IsOwner())
+                {
+                    marker.SetOwner(ZDOMan.GetSessionID());
+                }
+                marker.Set(RebuiltVar, bits);
+            }
+        }
+
+        /// <summary>Pieces still to take down before building <paramref name="u"/> (a replacement) can start.</summary>
+        private bool OldStanding(int u)
+        {
+            int old = Plan.Buildings[u].Replaces;
+            for (int i = _first[old]; i < _first[old + 1]; i++)
+            {
+                if (_built[i] && !_reused[i])
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The next piece of an old building to take down for its replacement, last-built first (furniture, roof,
+        /// walls, floor), not taken by another builder; -1 when none.
+        /// </summary>
+        public int NextDemolish(ZDOID builder)
+        {
+            for (int u = 0; u < Plan.Buildings.Count; u++)
+            {
+                int old = Plan.Buildings[u].Replaces;
+                if (old < 0 || !_started[u])
                 {
                     continue;
                 }
-                // Only on clean ground: a building whose plot still has trees, stumps or rocks waits for clearing.
-                if (!PlotClear(Items[i].Building))
+                for (int i = _first[old + 1] - 1; i >= _first[old]; i--)
+                {
+                    if (_built[i] && !_reused[i] && _standing.ContainsKey(i)
+                        && !(_claims.TryGetValue(i, out ZDOID who) && who != builder))
+                    {
+                        return i;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        public WearNTear Standing(int i) => _standing.TryGetValue(i, out WearNTear w) ? w : null;
+
+        public void MarkRemoved(int i)
+        {
+            if (_built[i])
+            {
+                _built[i] = false;
+                BuiltCount--;
+            }
+            _standing.Remove(i);
+        }
+        /// <summary>Road steps made, saved as a bitset on the workbench (terrain paint has no object to find).</summary>
+        private readonly bool[] _roadDone;
+        private readonly Dictionary<int, ZDOID> _roadClaims = new Dictionary<int, ZDOID>();
+
+        public int RoadsDone
+        {
+            get
+            {
+                int n = 0;
+                foreach (bool d in _roadDone)
+                {
+                    if (d)
+                    {
+                        n++;
+                    }
+                }
+                return n;
+            }
+        }
+
+        /// <summary>Every piece of building <paramref name="b"/> is built or given up on.</summary>
+        public bool BuildingDone(int b)
+        {
+            if (Retired(b))
+            {
+                return true;
+            }
+            if (Plan.Buildings[b].Replaces >= 0 && !_started[b] && !Config.UpgradeHouses.Value)
+            {
+                // Replacements switched off: nothing to do here.
+                return true;
+            }
+            if (Plan.Buildings[b].Replaces >= 0 && !_started[b])
+            {
+                return false;
+            }
+            for (int i = _first[b]; i < _first[b + 1]; i++)
+            {
+                if (!_built[i] && !_failed.Contains(i))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The first road step to make whose building is finished and no other builder has taken; with
+        /// <paramref name="paved"/> false, paths only (no stone at hand). -1 when none.
+        /// </summary>
+        public int NextRoad(ZDOID builder, bool paved)
+        {
+            if (!Config.BuildRoads.Value)
+            {
+                return -1;
+            }
+            var done = new Dictionary<int, bool>();
+            for (int i = 0; i < _roadDone.Length; i++)
+            {
+                RoadPoint r = Plan.Roads[i];
+                if (_roadDone[i] || (r.Paved && !paved) || (_roadClaims.TryGetValue(i, out ZDOID who) && who != builder))
+                {
+                    continue;
+                }
+                if (!done.TryGetValue(r.Building, out bool ok))
+                {
+                    done[r.Building] = ok = BuildingDone(r.Building);
+                }
+                if (ok)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        public Vector3 RoadPos(int i) => new Vector3(Plan.Roads[i].X, 0f, Plan.Roads[i].Z);
+
+        public void ClaimRoad(int i, ZDOID builder)
+        {
+            ReleaseRoad(builder);
+            _roadClaims[i] = builder;
+        }
+
+        public void ReleaseRoad(ZDOID builder)
+        {
+            var mine = new List<int>();
+            foreach (KeyValuePair<int, ZDOID> kv in _roadClaims)
+            {
+                if (kv.Value == builder)
+                {
+                    mine.Add(kv.Key);
+                }
+            }
+            foreach (int i in mine)
+            {
+                _roadClaims.Remove(i);
+            }
+        }
+
+        public void MarkRoad(int i)
+        {
+            _roadDone[i] = true;
+            if (VillageSite.FindMarker(Center, out ZDO marker))
+            {
+                var bits = new byte[(_roadDone.Length + 7) / 8];
+                for (int k = 0; k < _roadDone.Length; k++)
+                {
+                    if (_roadDone[k])
+                    {
+                        bits[k / 8] |= (byte)(1 << (k % 8));
+                    }
+                }
+                if (!marker.IsOwner())
+                {
+                    marker.SetOwner(ZDOMan.GetSessionID());
+                }
+                marker.Set(RoadsVar, bits);
+            }
+        }
+
+        /// <summary>Builder → the building it works on and when it last took a piece there.</summary>
+        private readonly Dictionary<ZDOID, (int building, float time)> _working = new Dictionary<ZDOID, (int, float)>();
+        private const float WorkingSeconds = 60f;
+
+        /// <summary>
+        /// The next piece for this builder. Builders spread over the buildings: each keeps to its building until it
+        /// is done, then takes the first building in plan order (workbench first) that no other builder is on;
+        /// only when every open building has someone does it help on one. Pieces go in build order within a
+        /// building; never one that is built, failed, or taken by another builder. -1 when nothing can be built now.
+        /// </summary>
+        public int Next(ZDOID builder)
+        {
+            if (_working.TryGetValue(builder, out (int building, float time) mine))
+            {
+                int own = FirstOpen(mine.building, builder);
+                if (own >= 0)
+                {
+                    _working[builder] = (mine.building, Time.time);
+                    return own;
+                }
+            }
+            var busy = new HashSet<int>();
+            foreach (KeyValuePair<ZDOID, (int building, float time)> kv in _working)
+            {
+                if (kv.Key != builder && Time.time - kv.Value.time < WorkingSeconds)
+                {
+                    busy.Add(kv.Value.building);
+                }
+            }
+            int shared = -1;
+            for (int b = 0; b < Plan.Buildings.Count; b++)
+            {
+                int i = FirstOpen(b, builder);
+                if (i < 0)
+                {
+                    continue;
+                }
+                if (!busy.Contains(b))
+                {
+                    _working[builder] = (b, Time.time);
+                    return i;
+                }
+                if (shared < 0)
+                {
+                    shared = i;
+                }
+            }
+            if (shared >= 0)
+            {
+                _working[builder] = (Items[shared].Building, Time.time);
+            }
+            return shared;
+        }
+
+        /// <summary>First piece of building <paramref name="b"/> this builder can take, in build order, or -1.</summary>
+        private int FirstOpen(int b, ZDOID builder)
+        {
+            if (Retired(b))
+            {
+                return -1;
+            }
+            if (Plan.Buildings[b].Replaces >= 0)
+            {
+                if (!_started[b])
+                {
+                    if (!CanStartReplacement())
+                    {
+                        return -1;
+                    }
+                    StartReplacement(b);
+                }
+                if (OldStanding(b))
+                {
+                    // Builders take the old house down first (NextDemolish).
+                    return -1;
+                }
+            }
+            if (!PlotClear(b))
+            {
+                // Only on clean ground: a plot that still has trees, stumps or rocks waits for clearing.
+                return -1;
+            }
+            for (int i = _first[b]; i < _first[b + 1]; i++)
+            {
+                if (_built[i] || _failed.Contains(i))
                 {
                     continue;
                 }
@@ -413,7 +824,8 @@ namespace NpcsAlive.Npc
         public IEnumerable<int> Upcoming(int first, int max, ZDOID builder)
         {
             int n = 0;
-            for (int i = first; i < Items.Count && n < max; i++)
+            int end = _first[Items[first].Building + 1];
+            for (int i = first; i < end && n < max; i++)
             {
                 if (_built[i] || _failed.Contains(i) || (_claims.TryGetValue(i, out ZDOID who) && who != builder))
                 {
@@ -462,8 +874,18 @@ namespace NpcsAlive.Npc
             var parts = new List<string>();
             for (int b = 0; b < built.Length; b++)
             {
-                parts.Add($"{Plan.Buildings[b].Name} {built[b]}/{total[b]}");
+                PlannedBuilding pb = Plan.Buildings[b];
+                string state = Retired(b) ? " (being replaced)" : pb.Replaces >= 0 && !_started[b] ? " (later)" : "";
+                parts.Add($"{pb.Name} {built[b]}/{total[b]}{state}");
             }
+            int paths = 0, pavedTotal = 0, pathsDone = 0, pavedDone = 0;
+            for (int i = 0; i < _roadDone.Length; i++)
+            {
+                if (Plan.Roads[i].Paved) { pavedTotal++; if (_roadDone[i]) pavedDone++; }
+                else { paths++; if (_roadDone[i]) pathsDone++; }
+            }
+            parts.Add($"paved road {pavedDone}/{pavedTotal}");
+            parts.Add($"paths {pathsDone}/{paths}");
             return $"Built {BuiltCount}/{Items.Count} pieces ({FailedCount} failed, {DamagedCount} damaged): " + string.Join(", ", parts) + ".";
         }
     }

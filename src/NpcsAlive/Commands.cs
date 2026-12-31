@@ -137,9 +137,9 @@ namespace NpcsAlive
                         VillageProgress vp = VillageProgress.For(pos);
                         Reply(sender, VillageSite.Summary(vp.Plan) + " " + vp.ProgressText() + " To place it all now: na_village preview village");
                     }
-                    else if (args.Length >= 3 && args[1] == "preview" && args[2] == "village")
+                    else if (args.Length >= 3 && args[1] == "preview" && (args[2] == "village" || args[2] == "upgraded"))
                     {
-                        Reply(sender, VillageSite.PreviewVillage(pos));
+                        Reply(sender, VillageSite.PreviewVillage(pos, args[2] == "upgraded"));
                     }
                     else if (args.Length >= 3 && args[1] == "preview" && args[2] == "clear")
                     {

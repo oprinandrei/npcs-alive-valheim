@@ -8,8 +8,11 @@ namespace NpcsAlive.Village
     {
         Foundation = 0,
         Walls = 1,
-        Roof = 2,
-        Furniture = 3,
+        /// <summary>The upper floor of a two-storey house, on the ground-floor walls.</summary>
+        UpperFloor = 2,
+        UpperWalls = 3,
+        Roof = 4,
+        Furniture = 5,
     }
 
     /// <summary>One vanilla piece of a building, in the building's own coordinates (metres, yaw in degrees).</summary>
@@ -54,6 +57,16 @@ namespace NpcsAlive.Village
         Open,
     }
 
+    internal enum HouseShape
+    {
+        /// <summary>A rectangle of Width by Depth modules, one or two storeys.</summary>
+        Rect,
+        /// <summary>A two-storey main house with a one-storey kitchen wing behind one end, under a shed roof.</summary>
+        L,
+        /// <summary>A round hut: twelve plank walls on a circle, a cone of 45° roof planks open at the top for the smoke.</summary>
+        Round,
+    }
+
     /// <summary>Everything that makes one house differ from another. Made from a seed by <see cref="BuildingGenerator.RandomHouse"/>.</summary>
     internal sealed class HouseStyle
     {
@@ -76,9 +89,20 @@ namespace NpcsAlive.Village
         public int FrontWindow = -1;
         public int BackWindow = -1;
         public Purpose Purpose = Purpose.Home;
+        public HouseShape Shape = HouseShape.Rect;
+        /// <summary>1 or 2; two storeys need Depth 4 and Width 3 or more, for the stairs.</summary>
+        public int Floors = 1;
+        /// <summary>L shape: the wing's modules along X, and whether it is at the -X end.</summary>
+        public int WingWidth = 2;
+        public bool WingLeft;
+
+        /// <summary>Modules the whole footprint covers along Z (the L's wing adds 2).</summary>
+        public int TotalDepth => Shape == HouseShape.L ? Depth + 2 : Shape == HouseShape.Round ? 4 : Depth + (Yard ? 2 : 0);
+        public int TotalWidth => Shape == HouseShape.Round ? 4 : Width;
 
         public override string ToString() =>
-            $"{Purpose} {Width}x{Depth} {Roof} roof, {Walls}, door {(SideDoor ? "side" : "front")} {DoorSlot}, fire {FireSlot}, windows {FrontWindow}/{BackWindow}{(Yard ? ", yard" : "")}{(Torches ? ", torches" : "")}";
+            Shape == HouseShape.Round ? $"{Purpose} round hut" :
+            $"{Purpose} {(Shape == HouseShape.L ? $"L {Width}x{Depth}+wing {WingWidth}x2 {(WingLeft ? "left" : "right")}, " : "")}{Floors} floor{(Floors > 1 ? "s" : "")} {Width}x{Depth} {Roof} roof, {Walls}, door {(SideDoor ? "side" : "front")} {DoorSlot}, fire {FireSlot}, windows {FrontWindow}/{BackWindow}{(Yard ? ", yard" : "")}{(Torches ? ", torches" : "")}";
     }
 
     /// <summary>
@@ -95,7 +119,7 @@ namespace NpcsAlive.Village
         /// <summary>Vanilla wood pieces are 2 m.</summary>
         public const float Module = 2f;
 
-        /// <summary>Wall height, floor to eave.</summary>
+        /// <summary>Wall height of one storey.</summary>
         private const float Eave = 2f;
 
         /// <summary>Ground height at a building-local point, relative to the floor (negative = below).</summary>
@@ -127,6 +151,279 @@ namespace NpcsAlive.Village
                 default:
                     return new RoofPieces { Slope = "wood_roof", Ridge = "wood_roof_top", Gable = "wood_wall_roof", Filler = "wood_wall_half", Rise = 1f, SlopePivot = 0f, RidgeDrop = 0.2f };
             }
+        }
+
+        /// <summary>
+        /// A bigger house that later replaces a first one on the same plot: two storeys, or an L with a kitchen wing.
+        /// </summary>
+        public static HouseStyle RandomUpgrade(Random rng)
+        {
+            HouseStyle s = RandomHouse(rng);
+            s.Shape = rng.Next(2) == 0 ? HouseShape.L : HouseShape.Rect;
+            s.Floors = 2;
+            s.Depth = 4;
+            s.Width = rng.Next(3, 6);
+            if (s.Roof == RoofStyle.Shed)
+            {
+                s.Roof = RoofStyle.Steep;
+            }
+            s.Yard = false;
+            s.SideDoor = false;
+            // The stairs run up the -X end; the door is not in that module.
+            s.DoorSlot = 1 + rng.Next(s.Width - 1);
+            s.FireSlot = -1;
+            s.FrontWindow = PickOther(rng, s.Width, s.DoorSlot);
+            s.BackWindow = rng.Next(s.Width);
+            s.WingWidth = Math.Min(s.Width - 1, rng.Next(2, 4));
+            s.WingLeft = rng.Next(2) == 0;
+            return s;
+        }
+
+        /// <summary>A first house: mostly rectangles, some round huts.</summary>
+        public static HouseStyle RandomFirstHouse(Random rng)
+        {
+            HouseStyle s = RandomHouse(rng);
+            if (rng.Next(5) == 0)
+            {
+                s.Shape = HouseShape.Round;
+                s.Yard = false;
+            }
+            return s;
+        }
+
+        /// <summary>
+        /// Upper storey of a two-storey house: floor tiles on the ground-floor walls (open over the stairs, which run
+        /// up the -X end from the front), a second row of walls with windows, and the stairs.
+        /// </summary>
+        private static void UpperStorey(List<PieceSpec> list, HouseStyle st, float halfW, float halfD)
+        {
+            for (int i = 0; i < st.Width; i++)
+            {
+                for (int j = 0; j < st.Depth; j++)
+                {
+                    if (i == 0 && (j == 1 || j == 2))
+                    {
+                        // Stairwell.
+                        continue;
+                    }
+                    Add(list, "wood_floor", Cell(i, st.Width), Eave, Cell(j, st.Depth), 0f, Stage.UpperFloor);
+                }
+            }
+            for (int i = 0; i < st.Width; i++)
+            {
+                float x = Cell(i, st.Width);
+                UpperWall(list, st, x, -halfD, 0f, i % 2 == 1);
+                UpperWall(list, st, x, halfD, 0f, i == st.BackWindow);
+            }
+            for (int j = 0; j < st.Depth; j++)
+            {
+                float z = Cell(j, st.Depth);
+                UpperWall(list, st, -halfW, z, 90f, false);
+                UpperWall(list, st, halfW, z, 90f, j == 1);
+            }
+            string post = st.Walls == WallStyle.Logs ? "wood_pole_log" : "wood_pole2";
+            foreach (float x in new[] { -halfW, halfW })
+            {
+                foreach (float z in new[] { -halfD, halfD })
+                {
+                    Add(list, post, x, Eave + Module / 2f, z, 0f, Stage.UpperWalls);
+                }
+            }
+            // Two stairs up the -X end: yaw 180 climbs towards +Z, from the second module to the landing at the back.
+            float sx = Cell(0, st.Width);
+            for (int k = 0; k < 2; k++)
+            {
+                Add(list, "wood_stair", sx, k * StairRise, Cell(1 + k, st.Depth), 180f, Stage.Walls);
+            }
+        }
+
+        private static void UpperWall(List<PieceSpec> list, HouseStyle st, float x, float z, float yaw, bool window)
+        {
+            int before = list.Count;
+            WallSegment(list, st, x, z, yaw, false, window);
+            for (int i = before; i < list.Count; i++)
+            {
+                PieceSpec p = list[i];
+                p.Y += Eave;
+                p.Stage = Stage.UpperWalls;
+                list[i] = p;
+            }
+        }
+
+        /// <summary>
+        /// Two storeys: a table, chairs and chests downstairs, beds upstairs along the back; a fire upstairs would
+        /// need a vent through the roof, so the fire is downstairs at the front, under a window.
+        /// </summary>
+        private static void TwoStoreyFurniture(List<PieceSpec> list, HouseStyle st, float halfW, float halfD, Random rng)
+        {
+            // Upstairs: beds along the back and front walls from the +X end, clear of the stairs and landing
+            // in the -X module.
+            for (int b = 0; halfW - 1.2f - b * Module - 2.0f >= -halfW + Module; b++)
+            {
+                float x = halfW - 1.2f - b * Module;
+                Add(list, "bed", x, Eave, halfD - 1.1f, 90f, Stage.Furniture);
+                Add(list, "bed", x, Eave, -halfD + 1.1f, 270f, Stage.Furniture);
+            }
+            // Downstairs, away from the stairs at the -X end.
+            Add(list, "piece_table", halfW - 2.4f, 0f, 0.4f, 90f, Stage.Furniture);
+            Add(list, "piece_chair", halfW - 1.0f, 0f, 0.4f, 270f, Stage.Furniture);
+            Add(list, "piece_chest_wood", halfW - 0.8f, 0f, halfD - 1.0f, 270f, Stage.Furniture);
+            Add(list, "piece_chest_wood", Cell(1, st.Width), 0f, halfD - 0.8f, 180f, Stage.Furniture);
+            if (st.Torches)
+            {
+                float tx = Cell(st.DoorSlot, st.Width);
+                Add(list, "piece_groundtorch_wood", tx - 1.2f, 0f, -halfD - 0.6f, 0f, Stage.Furniture);
+                Add(list, "piece_groundtorch_wood", tx + 1.2f, 0f, -halfD - 0.6f, 0f, Stage.Furniture);
+            }
+        }
+
+        /// <summary>
+        /// An L: a two-storey main house at the front and a one-storey kitchen wing behind one end, its shed roof
+        /// leaning on the main house's back wall. The wing opens into the house through a door in that wall. The
+        /// origin is the centre of the whole footprint.
+        /// </summary>
+        private static List<PieceSpec> LHouse(HouseStyle st, GroundBelow ground, Random rng)
+        {
+            const int wingDepth = 2;
+            float total = (st.Depth + wingDepth) * Module;
+            float mainZ = -total / 2f + st.Depth * Module / 2f;
+            var main = new HouseStyle
+            {
+                Width = st.Width, Depth = st.Depth, Roof = st.Roof, Walls = st.Walls, DoorSlot = st.DoorSlot,
+                Torches = st.Torches, FireSlot = -1, FrontWindow = st.FrontWindow, BackWindow = -1, Floors = 2,
+            };
+            var list = new List<PieceSpec>();
+            Append(list, House(main, (x, z) => ground(x, z + mainZ), rng), 0f, mainZ, 0f);
+
+            // The wing, built facing away from the house (yaw 180): its back (+Z local) against the main back wall,
+            // so the shed roof rises towards the house.
+            var wing = new HouseStyle
+            {
+                Width = st.WingWidth, Depth = wingDepth, Roof = RoofStyle.Shed, Walls = st.Walls, DoorSlot = -1,
+                FireSlot = st.WingWidth / 2, FrontWindow = st.WingWidth / 2, BackWindow = -1, Purpose = Purpose.Open,
+            };
+            float wingX = (st.WingLeft ? -1f : 1f) * (st.Width - st.WingWidth) * Module / 2f;
+            float wingZ = mainZ + st.Depth * Module / 2f + wingDepth * Module / 2f;
+            float whw = st.WingWidth * Module / 2f, whd = wingDepth * Module / 2f;
+            var wl = new List<PieceSpec>();
+            Floor(wl, wing.Width, wing.Depth, (x, z) => ground(wingX - x, wingZ - z));
+            for (int i = 0; i < wing.Width; i++)
+            {
+                WallSegment(wl, wing, Cell(i, wing.Width), -whd, 0f, false, i == wing.FrontWindow);
+            }
+            for (int j = 0; j < wing.Depth; j++)
+            {
+                WallSegment(wl, wing, -whw, Cell(j, wing.Depth), 90f, false, false);
+                WallSegment(wl, wing, whw, Cell(j, wing.Depth), 90f, false, false);
+            }
+            ShedRoof(wl, wing, whw, whd, Eave);
+            // The house's back wall is the wing's back wall: drop the wing's own pieces on that line.
+            wl.RemoveAll(p => Math.Abs(p.Z - whd) < 0.3f && p.Stage != Stage.Foundation && Math.Abs(p.X) < whw - 0.1f);
+            Add(wl, "fire_pit", Cell(wing.FireSlot, wing.Width), 0f, 0.4f, 0f, Stage.Furniture);
+            Add(wl, "piece_cookingstation", Cell(wing.FireSlot, wing.Width), 0f, 0.4f, 0f, Stage.Furniture);
+            Add(wl, "piece_chest_wood", Cell(0, wing.Width), 0f, -whd + 0.8f, 0f, Stage.Furniture);
+            Append(list, wl, wingX, wingZ, 180f);
+
+            // A door from the house into the wing: the main back wall's ground-floor module in the middle of the wing.
+            float doorX = wingX + (st.WingWidth % 2 == 1 ? 0f : Module / 2f);
+            float backZ = mainZ + st.Depth * Module / 2f;
+            list.RemoveAll(p => p.Stage == Stage.Walls && Math.Abs(p.Z - backZ) < 0.3f && Math.Abs(p.X - doorX) < 0.3f && p.Y < Eave);
+            Add(list, "wood_door", doorX, Module / 2f, backZ, 0f, Stage.Walls);
+            // The same piece twice (a floor tile under both, a post on the shared line): keep one.
+            Dedupe(list);
+            list.Sort((a, b) => a.Stage.CompareTo(b.Stage));
+            return list;
+        }
+
+        /// <summary>Adds <paramref name="part"/> turned by <paramref name="yaw"/> (0 or 180) and moved to (dx, dz).</summary>
+        private static void Append(List<PieceSpec> list, List<PieceSpec> part, float dx, float dz, float yaw)
+        {
+            bool turn = Math.Abs(yaw - 180f) < 1f;
+            foreach (PieceSpec p in part)
+            {
+                PieceSpec q = p;
+                q.X = (turn ? -p.X : p.X) + dx;
+                q.Z = (turn ? -p.Z : p.Z) + dz;
+                q.Yaw = (p.Yaw + yaw) % 360f;
+                list.Add(q);
+            }
+        }
+
+        private static void Dedupe(List<PieceSpec> list)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                for (int j = list.Count - 1; j > i; j--)
+                {
+                    PieceSpec a = list[i], b = list[j];
+                    if (a.Prefab == b.Prefab && Math.Abs(a.X - b.X) < 0.2f && Math.Abs(a.Y - b.Y) < 0.2f && Math.Abs(a.Z - b.Z) < 0.2f)
+                    {
+                        list.RemoveAt(j);
+                    }
+                }
+            }
+        }
+
+        private const int RoundSides = 12;
+
+        /// <summary>
+        /// A round hut on levelled ground: twelve plank walls on a circle (one is the door, facing -Z), a cone of
+        /// 45° roof planks rising inwards from the wall tops, open at the top over the fire.
+        /// </summary>
+        private static List<PieceSpec> RoundHut(HouseStyle st, GroundBelow ground)
+        {
+            var list = new List<PieceSpec>();
+            // A 2 m wall is the chord of 1/12 of the circle.
+            float radius = Module / 2f / (float)Math.Sin(Math.PI / RoundSides);
+            float apothem = radius * (float)Math.Cos(Math.PI / RoundSides);
+            string wall = st.Walls == WallStyle.Logs ? "wood_wall_log" : "woodwall";
+            for (int i = 0; i < RoundSides; i++)
+            {
+                // Side 0 is centred on -Z, the front.
+                double a = -Math.PI / 2 + i * 2 * Math.PI / RoundSides;
+                float x = apothem * (float)Math.Cos(a), z = apothem * (float)Math.Sin(a);
+                float yaw = (float)(Math.Atan2(-Math.Cos(a), -Math.Sin(a)) * 180.0 / Math.PI);
+                float g = Math.Min(0f, ground(x, z));
+                if (i == 0)
+                {
+                    Add(list, "wood_door", x, g + Module / 2f, z, yaw, Stage.Walls);
+                    continue;
+                }
+                if (wall == "woodwall")
+                {
+                    Add(list, wall, x, g + Module / 2f, z, yaw, Stage.Walls);
+                }
+                else
+                {
+                    for (int k = 0; k < 4; k++)
+                    {
+                        Add(list, wall, x, g + 0.25f + k * 0.5f, z, yaw, Stage.Walls);
+                    }
+                }
+                // Posts at the corners, so each wall rests on its neighbours too.
+                double c = a - Math.PI / RoundSides;
+                Add(list, "wood_pole2", radius * (float)Math.Cos(c), g + Module / 2f, radius * (float)Math.Sin(c), 0f, Stage.Walls);
+            }
+            // The cone: one 45° plank per side, from the wall top 2 m inwards, rising 2 m; the middle stays open.
+            for (int i = 0; i < RoundSides; i++)
+            {
+                double a = -Math.PI / 2 + i * 2 * Math.PI / RoundSides;
+                float r = apothem - Module / 2f;
+                // A roof plank at yaw 0 rises towards -Z; turn it so it rises towards the centre.
+                float yaw = (float)(Math.Atan2(Math.Cos(a), Math.Sin(a)) * 180.0 / Math.PI);
+                Add(list, "wood_roof_45", r * (float)Math.Cos(a), Eave + 1f, r * (float)Math.Sin(a), yaw, Stage.Roof);
+            }
+            Add(list, "fire_pit", 0f, 0f, 0f, 0f, Stage.Furniture);
+            Add(list, "bed", -2.2f, 0f, 0.2f, 0f, Stage.Furniture);
+            Add(list, "bed", 2.2f, 0f, 0.2f, 0f, Stage.Furniture);
+            Add(list, "piece_chest_wood", 0f, 0f, apothem - 0.8f, 180f, Stage.Furniture);
+            if (st.Torches)
+            {
+                Add(list, "piece_groundtorch_wood", -1.4f, 0f, -apothem - 0.6f, 0f, Stage.Furniture);
+                Add(list, "piece_groundtorch_wood", 1.4f, 0f, -apothem - 0.6f, 0f, Stage.Furniture);
+            }
+            list.Sort((a, b) => a.Stage.CompareTo(b.Stage));
+            return list;
         }
 
         /// <summary>A random but repeatable house style.</summary>
@@ -170,9 +467,19 @@ namespace NpcsAlive.Village
 
         public static List<PieceSpec> House(HouseStyle st, GroundBelow ground, Random rng)
         {
+            if (st.Shape == HouseShape.Round)
+            {
+                return RoundHut(st, ground);
+            }
+            if (st.Shape == HouseShape.L)
+            {
+                return LHouse(st, ground, rng);
+            }
             var list = new List<PieceSpec>();
             float halfW = st.Width * Module / 2f;
             float halfD = st.Depth * Module / 2f;
+            bool upper = st.Floors > 1;
+            float eave = Eave * st.Floors;
 
             Floor(list, st.Width, st.Depth, ground);
             if (st.Purpose == Purpose.Open)
@@ -183,15 +490,23 @@ namespace NpcsAlive.Village
             {
                 Walls(list, st, halfW, halfD);
             }
+            if (upper)
+            {
+                UpperStorey(list, st, halfW, halfD);
+            }
             if (st.Roof == RoofStyle.Shed)
             {
-                ShedRoof(list, st, halfW, halfD);
+                ShedRoof(list, st, halfW, halfD, eave);
             }
             else
             {
-                GableRoof(list, st, halfW, halfD);
+                GableRoof(list, st, halfW, halfD, eave);
             }
-            if (st.Purpose == Purpose.Home)
+            if (upper)
+            {
+                TwoStoreyFurniture(list, st, halfW, halfD, rng);
+            }
+            else if (st.Purpose == Purpose.Home)
             {
                 Furniture(list, st, halfW, halfD, rng);
             }
@@ -439,7 +754,7 @@ namespace NpcsAlive.Village
         /// Two slopes meeting at a ridge along X. Each side has Depth/2 modules of slope; the gable ends are filled
         /// with triangles over stacked fillers. Longhouses get poles under the ridge.
         /// </summary>
-        private static void GableRoof(List<PieceSpec> list, HouseStyle st, float halfW, float halfD)
+        private static void GableRoof(List<PieceSpec> list, HouseStyle st, float halfW, float halfD, float Eave)
         {
             RoofPieces p = PiecesFor(st.Roof);
             int n = st.Depth / 2;
@@ -500,7 +815,7 @@ namespace NpcsAlive.Village
         /// One slope from a back wall raised by a filler row down to the front wall, with stepped triangles at the
         /// ends.
         /// </summary>
-        private static void ShedRoof(List<PieceSpec> list, HouseStyle st, float halfW, float halfD)
+        private static void ShedRoof(List<PieceSpec> list, HouseStyle st, float halfW, float halfD, float Eave)
         {
             RoofPieces p = PiecesFor(RoofStyle.Low);
             int n = st.Depth;

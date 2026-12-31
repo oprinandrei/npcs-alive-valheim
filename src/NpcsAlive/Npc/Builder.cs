@@ -33,6 +33,13 @@ namespace NpcsAlive.Npc
         private WearNTear _repair;
         /// <summary>Failed walks per plan piece: after two, the piece is placed from wherever the builder got to.</summary>
         private readonly Dictionary<int, int> _stuckOn = new Dictionary<int, int>();
+        private VillageProgress _plannedOn;
+        /// <summary>Piece of an old house being taken down for its replacement, or -1.</summary>
+        private int _demolish = -1;
+        /// <summary>Road step being made, or -1.</summary>
+        private int _road = -1;
+        /// <summary>Stone to fetch for paved road steps, when the fetch is not for pieces.</summary>
+        private Dictionary<string, int> _roadWant;
         private bool _levelling;
         private int _levelBuilding, _levelIndex;
         private Vector3 _levelPoint;
@@ -60,7 +67,7 @@ namespace NpcsAlive.Npc
         public ZDOID Id { get; }
         public string Name { get; }
         public string Role => RoleName;
-        public string JobText => _helper != null ? "Gather" : _repair != null ? "Repair" : _levelling ? "Level" : _job == BuildJob.Build && _piece >= 0 ? $"Build {Village.Items[_piece].Spec.Prefab}" : _job.ToString();
+        public string JobText => _helper != null ? "Gather" : _repair != null ? "Repair" : _levelling ? "Level" : _road >= 0 ? "Road" : _demolish >= 0 ? "TakeDown" : _job == BuildJob.Build && _piece >= 0 ? $"Build {Village.Items[_piece].Spec.Prefab}" : _job.ToString();
 
         public int CarriedCount
         {
@@ -107,6 +114,29 @@ namespace NpcsAlive.Npc
 
         public void FixedTick(float dt)
         {
+            VillageProgress village = Village;
+            if (_plannedOn != village)
+            {
+                // The village was planned again (more villagers): piece numbers changed, so drop the current job.
+                if (_plannedOn != null)
+                {
+                    Log("village plan grew; choosing again");
+                    _checks.Clear();
+                    _stuckOn.Clear();
+                    if (_repair != null)
+                    {
+                        _repair = null;
+                    }
+                    _levelling = false;
+                    _road = -1;
+                    _demolish = -1;
+                    _piece = -1;
+                    _job = BuildJob.None;
+                    _chest = null;
+                    _announcedDone = false;
+                }
+                _plannedOn = village;
+            }
             CheckPlaced();
             if (_helper != null)
             {
@@ -133,6 +163,16 @@ namespace NpcsAlive.Npc
             if (_levelling)
             {
                 TickLevel(dt);
+                return;
+            }
+            if (_road >= 0)
+            {
+                TickRoad(dt);
+                return;
+            }
+            if (_demolish >= 0)
+            {
+                TickDemolish(dt);
                 return;
             }
             switch (_job)
@@ -178,7 +218,7 @@ namespace NpcsAlive.Npc
 
         private void Decide()
         {
-            if (_repair != null || _levelling)
+            if (_repair != null || _levelling || _road >= 0 || _demolish >= 0)
             {
                 // TickRepair and TickLevel finish or give up on their own.
                 return;
@@ -223,6 +263,50 @@ namespace NpcsAlive.Npc
                 Log($"repairing {damaged.name} at {damaged.GetHealthPercentage():P0} health");
                 return;
             }
+            // An old house being replaced comes down piece by piece; its materials go to the new one.
+            int down = v.NextDemolish(Id);
+            if (down >= 0)
+            {
+                v.Claim(down, Id);
+                _demolish = down;
+                _hammer = Config.BuildSecondsPerPiece.Value;
+                Start(BuildJob.Build, Vector3.Distance(_body.Position, v.Items[down].Pos));
+                _body.Equip(Config.BuilderToolPrefab.Value);
+                Log($"taking down {v.Items[down].Spec.Prefab} of {v.Plan.Buildings[v.Items[down].Building].Name} for its replacement");
+                return;
+            }
+            // Roads and paths to finished buildings: paved steps when carrying the stone, else fetch it, else paths.
+            Dictionary<string, int> roadCost = Terrain.RoadCost(true);
+            bool haveStone = Covers(_carried, roadCost);
+            int road = v.NextRoad(Id, true);
+            if (road >= 0 && v.Plan.Roads[road].Paved && !haveStone)
+            {
+                Container stoneChest = ChestWith(roadCost);
+                if (stoneChest != null)
+                {
+                    _roadWant = new Dictionary<string, int>();
+                    foreach (KeyValuePair<string, int> kv in roadCost)
+                    {
+                        _roadWant[kv.Key] = Mathf.Max(kv.Value, Config.CarryCapacity.Value / 2);
+                    }
+                    _piece = -1;
+                    _chest = stoneChest;
+                    Start(BuildJob.Fetch, Vector3.Distance(_body.Position, stoneChest.transform.position));
+                    Log($"fetching {Fmt(_roadWant)} for the paved road");
+                    return;
+                }
+                road = v.NextRoad(Id, false);
+            }
+            if (road >= 0)
+            {
+                v.ClaimRoad(road, Id);
+                _road = road;
+                _hammer = Config.LevelSecondsPerPoint.Value;
+                Start(BuildJob.Build, Vector3.Distance(_body.Position, v.RoadPos(road)));
+                _body.Equip(Config.LevelToolPrefab.Value);
+                Log($"making {(v.Plan.Roads[road].Paved ? "paved road" : "a path")} at {Simulation.Anchors.Fmt(v.RoadPos(road))} ({v.RoadsDone}/{v.Plan.Roads.Count} road steps)");
+                return;
+            }
             int next = v.Next(Id);
             // Prepare the ground before the first piece of a building goes up.
             if (next >= 0)
@@ -240,6 +324,12 @@ namespace NpcsAlive.Npc
                     Log($"levelling the ground of {v.Plan.Buildings[b].Name} at {Simulation.Anchors.Fmt(lp)}");
                     return;
                 }
+            }
+            if (next < 0 && v.NextDemolish(Id) >= 0)
+            {
+                // Choosing the next building just began a replacement: take the old house down first.
+                _decisionTimer = 0f;
+                return;
             }
             if (next < 0 && !v.Complete)
             {
@@ -316,6 +406,119 @@ namespace NpcsAlive.Npc
             }
         }
 
+        private void TickRoad(float dt)
+        {
+            VillageProgress v = Village;
+            Vector3 p = v.RoadPos(_road);
+            p.y = ZoneSystem.instance.GetGroundHeight(p);
+            if (Time.time - _jobSince > _timeout && WorldScan.FlatSqr(_body.Position, p) > 6f * 6f)
+            {
+                NpcManager.Instance.StuckCount++;
+                Log("stuck on the way to a road step; choosing again");
+                EndRoad();
+                return;
+            }
+            bool near = WorldScan.FlatSqr(_body.Position, p) < 2.5f * 2.5f;
+            if (near || _body.MoveTo(dt, p, 1.5f))
+            {
+                _body.Face(p);
+                _hammer -= dt;
+                if (_hammer <= 0f)
+                {
+                    bool paved = v.Plan.Roads[_road].Paved;
+                    Dictionary<string, int> cost = Terrain.RoadCost(paved);
+                    if (Covers(_carried, cost) && Terrain.Road(p, paved))
+                    {
+                        foreach (KeyValuePair<string, int> kv in cost)
+                        {
+                            _carried[kv.Key] -= kv.Value;
+                            if (_carried[kv.Key] <= 0)
+                            {
+                                _carried.Remove(kv.Key);
+                            }
+                        }
+                        SaveCarried();
+                        v.MarkRoad(_road);
+                        NpcManager.Instance.RoadSteps++;
+                    }
+                    EndRoad();
+                }
+            }
+        }
+
+        private void TickDemolish(float dt)
+        {
+            VillageProgress v = Village;
+            WearNTear w = v.Standing(_demolish);
+            if (w == null || Time.time - _jobSince > _timeout + 10f)
+            {
+                EndDemolish();
+                return;
+            }
+            Vector3 spot = w.transform.position;
+            bool near = WorldScan.FlatSqr(_body.Position, spot) < 6f * 6f;
+            spot.y = ZoneSystem.instance.GetGroundHeight(spot);
+            if (near || _body.MoveTo(dt, spot, Config.BuildRange.Value))
+            {
+                _body.Face(w.transform.position);
+                _hammer -= dt;
+                if (_hammer <= 0f)
+                {
+                    TakeDown(v, w);
+                    EndDemolish();
+                }
+            }
+        }
+
+        /// <summary>As a player's hammer: the piece's full recipe comes back (carried, for the new house); a chest's contents drop.</summary>
+        private void TakeDown(VillageProgress v, WearNTear w)
+        {
+            ZNetView nview = w.GetComponent<ZNetView>();
+            if (nview == null || !nview.IsValid())
+            {
+                return;
+            }
+            if (!nview.IsOwner())
+            {
+                nview.ClaimOwnership();
+            }
+            if (w.TryGetComponent(out Container chest))
+            {
+                chest.DropAllItems();
+            }
+            string prefab = v.Items[_demolish].Spec.Prefab;
+            foreach (KeyValuePair<string, int> kv in Cost(prefab))
+            {
+                _carried.TryGetValue(kv.Key, out int n);
+                _carried[kv.Key] = n + kv.Value;
+            }
+            SaveCarried();
+            if (w.TryGetComponent(out Piece piece))
+            {
+                piece.m_placeEffect.Create(w.transform.position, w.transform.rotation);
+            }
+            ZNetScene.instance.Destroy(w.gameObject);
+            v.MarkRemoved(_demolish);
+            NpcManager.Instance.PiecesRemoved++;
+        }
+
+        private void EndDemolish()
+        {
+            Village.Release(Id);
+            _demolish = -1;
+            _job = BuildJob.None;
+            _decisionTimer = 0f;
+        }
+
+        private void EndRoad()
+        {
+            Village.ReleaseRoad(Id);
+            _road = -1;
+            _job = BuildJob.None;
+            _decisionTimer = 0f;
+            _body.Equip(Config.BuilderToolPrefab.Value);
+        }
+
         private void EndLevel()
         {
             _levelling = false;
@@ -387,7 +590,7 @@ namespace NpcsAlive.Npc
             }
             VillageProgress v = Village;
             int next = v.Next(Id);
-            if (next < 0 ? !v.Complete : ChestWith(Cost(v.Items[next].Spec.Prefab)) == null)
+            if (v.NextDemolish(Id) < 0 && (next < 0 ? !v.Complete : ChestWith(Cost(v.Items[next].Spec.Prefab)) == null))
             {
                 return;
             }
@@ -453,6 +656,7 @@ namespace NpcsAlive.Npc
                 // The workbench marks the village in the world save.
                 zdo.Set(VillageSite.SeedVar, v.Plan.Seed);
                 zdo.Set(VillageSite.VersionVar, VillageSite.PlanVersion);
+                zdo.Set(VillageSite.PopulationVar, v.Plan.Population);
             }
             v.MarkBuilt(_piece);
             NpcManager.Instance.PiecesBuilt++;
@@ -489,7 +693,15 @@ namespace NpcsAlive.Npc
             // What the next pieces need, beyond what is carried, up to the carry limit.
             var want = new Dictionary<string, int>();
             int total = CarriedCount;
-            foreach (int i in Village.Upcoming(_piece, 30, Id))
+            if (_piece < 0 && _roadWant != null)
+            {
+                foreach (KeyValuePair<string, int> kv in _roadWant)
+                {
+                    want[kv.Key] = Mathf.Min(kv.Value, Mathf.Max(0, Config.CarryCapacity.Value - total));
+                }
+                _roadWant = null;
+            }
+            foreach (int i in _piece < 0 ? new int[0] : Village.Upcoming(_piece, 30, Id))
             {
                 bool full = false;
                 foreach (KeyValuePair<string, int> kv in Cost(Village.Items[i].Spec.Prefab))

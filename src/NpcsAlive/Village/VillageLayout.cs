@@ -17,6 +17,20 @@ namespace NpcsAlive.Village
         public int W, D;
         /// <summary>The ground under the footprint is to be levelled to just below the floor before building.</summary>
         public bool Level;
+        /// <summary>
+        /// Index of the building this one replaces on the same plot, or -1. It is built once every first building
+        /// stands; its builders first take down what of the old one it does not reuse.
+        /// </summary>
+        public int Replaces = -1;
+    }
+
+    /// <summary>One 2 m step of a road: paved (the main road to the gate) or a dirt path (a door to the road).</summary>
+    internal struct RoadPoint
+    {
+        public float X, Z;
+        public bool Paved;
+        /// <summary>The building it serves; made once that building is finished.</summary>
+        public int Building;
     }
 
     /// <summary>A whole village: same seed and terrain, same plan.</summary>
@@ -24,7 +38,15 @@ namespace NpcsAlive.Village
     {
         public int Seed;
         public float CenterX, CenterZ;
+        /// <summary>Palisade radius the plan ended up with; grows past the setting when the houses need room.</summary>
+        public float Radius;
+        /// <summary>Villagers the plan was sized for.</summary>
+        public int Population;
         public readonly List<PlannedBuilding> Buildings = new List<PlannedBuilding>();
+        /// <summary>Main road first, then each building's path, in building order.</summary>
+        public readonly List<RoadPoint> Roads = new List<RoadPoint>();
+        public bool HasGate;
+        public float GateX, GateZ;
         /// <summary>Buildings the planner found no room for, for the log.</summary>
         public readonly List<string> Skipped = new List<string>();
 
@@ -65,8 +87,18 @@ namespace NpcsAlive.Village
     internal sealed class VillageSettings
     {
         public float Radius = 35f;
+        /// <summary>Fewest houses, whatever the population.</summary>
         public int Houses = 4;
         public int Towers = 4;
+        /// <summary>Villagers the plan is sized for: a house per NpcsPerHouse, extra storage and kitchens as it grows.</summary>
+        public int Population;
+        public int NpcsPerHouse = 2;
+        public int NpcsPerStorage = 10;
+        public int NpcsPerKitchen = 12;
+        /// <summary>Plan a paved main road and dirt paths to the doors.</summary>
+        public bool Roads = true;
+        /// <summary>Share of house plots that get a bigger house later, replacing the first.</summary>
+        public double UpgradeShare = 0.5;
         public bool Palisade = true;
         /// <summary>Largest height difference under a building's footprint, in metres.</summary>
         public float MaxHeightDifference = 2f;
@@ -90,42 +122,242 @@ namespace NpcsAlive.Village
             public float X, Z, R;
         }
 
+        /// <summary>
+        /// Plans the village; when a house finds no room inside the palisade, plans again with an 8 m wider one
+        /// (up to 4 times).
+        /// </summary>
         public static VillagePlan Plan(int seed, float cx, float cz, Height height, VillageSettings set)
         {
-            var rng = new Random(seed);
-            var plan = new VillagePlan { Seed = seed, CenterX = cx, CenterZ = cz };
-            var placed = new List<Placed>();
-            float R = set.Radius;
-
-            s_level = set.Level;
-            TryPlace(plan, placed, "workbench", 2, 2, 0f, 6f, cx, cz, height, set, rng,
-                g => BuildingGenerator.WorkbenchShelter(rng, g), "open 2x2");
-            HouseStyle storage = BuildingGenerator.StorageStyle(rng);
-            TryPlace(plan, placed, "storage", storage.Width, storage.Depth, 5f, 12f, cx, cz, height, set, rng,
-                g => BuildingGenerator.House(storage, g, rng), storage.ToString());
-            TryPlace(plan, placed, "kitchen", 3, 2, 6f, 14f, cx, cz, height, set, rng,
-                g => BuildingGenerator.Kitchen(rng, g), "open 3x2");
-            for (int i = 0; i < set.Houses; i++)
+            VillagePlan plan = null;
+            for (int grow = 0; grow <= 4; grow++)
             {
-                HouseStyle st = BuildingGenerator.RandomHouse(rng);
-                // Yards stick out 4 m in front.
-                int depth = st.Depth + (st.Yard ? 2 : 0);
-                TryPlace(plan, placed, $"house {i + 1}", st.Width, depth, 9f, R - 5f, cx, cz, height, set, rng,
-                    g => BuildingGenerator.House(st, g, rng), st.ToString());
-            }
-            if (set.Palisade)
-            {
-                Palisade(plan, cx, cz, R, height, set, rng);
-            }
-            float turn = (float)rng.NextDouble() * 90f;
-            for (int i = 0; i < set.Towers; i++)
-            {
-                float a = (turn + i * 360f / Math.Max(1, set.Towers)) * (float)Math.PI / 180f;
-                float r = R - 3.5f;
-                TryPlaceAt(plan, placed, $"tower {i + 1}", 2, 2, cx + r * (float)Math.Cos(a), cz + r * (float)Math.Sin(a),
-                    cx, cz, height, set, g => BuildingGenerator.Tower(g), "tower");
+                plan = PlanOnce(seed, cx, cz, height, set, set.Radius + grow * 8f);
+                if (!plan.Skipped.Exists(n => n.StartsWith("house")))
+                {
+                    break;
+                }
             }
             return plan;
+        }
+
+        /// <summary>
+        /// The buildings, in plan order. The fixed core comes first, then one entry per villager slot, so a larger
+        /// population only appends buildings and leaves the ones already planned where they were.
+        /// </summary>
+        private static List<string> Program(VillageSettings set)
+        {
+            var list = new List<string> { "workbench", "storage 1", "kitchen 1", "defences" };
+            int houses = 0, storages = 1, kitchens = 1;
+            for (int i = 0; i < set.Houses; i++)
+            {
+                list.Add($"house {++houses}");
+            }
+            for (int n = 1; n <= set.Population; n++)
+            {
+                int per = Math.Max(1, set.NpcsPerHouse);
+                if ((n + per - 1) / per > houses)
+                {
+                    list.Add($"house {++houses}");
+                }
+                if (set.NpcsPerStorage > 0 && n / set.NpcsPerStorage + 1 > storages)
+                {
+                    list.Add($"storage {++storages}");
+                }
+                if (set.NpcsPerKitchen > 0 && n / set.NpcsPerKitchen + 1 > kitchens)
+                {
+                    list.Add($"kitchen {++kitchens}");
+                }
+            }
+            return list;
+        }
+
+        /// <summary>A random stream per building, so adding buildings later does not change earlier ones.</summary>
+        private static Random Rng(int seed, string name)
+        {
+            unchecked
+            {
+                int h = (int)2166136261;
+                foreach (char c in name)
+                {
+                    h = (h ^ c) * 16777619;
+                }
+                return new Random(seed ^ h);
+            }
+        }
+
+        private static VillagePlan PlanOnce(int seed, float cx, float cz, Height height, VillageSettings set, float R)
+        {
+            var plan = new VillagePlan { Seed = seed, CenterX = cx, CenterZ = cz, Radius = R, Population = set.Population };
+            var placed = new List<Placed>();
+            s_level = set.Level;
+            foreach (string name in Program(set))
+            {
+                Random rng = Rng(seed, name);
+                if (name == "workbench")
+                {
+                    TryPlace(plan, placed, name, 2, 2, 0f, 6f, cx, cz, height, set, rng,
+                        g => BuildingGenerator.WorkbenchShelter(rng, g), "open 2x2");
+                }
+                else if (name.StartsWith("storage"))
+                {
+                    HouseStyle st = BuildingGenerator.StorageStyle(rng);
+                    TryPlace(plan, placed, name, st.Width, st.Depth, 5f, name == "storage 1" ? 12f : R - 5f, cx, cz, height, set, rng,
+                        g => BuildingGenerator.House(st, g, rng), st.ToString());
+                    Retry(plan, placed, name, st.Width, st.Depth, R, cx, cz, height, set, rng,
+                        g => BuildingGenerator.House(st, g, rng), st.ToString());
+                }
+                else if (name.StartsWith("kitchen"))
+                {
+                    TryPlace(plan, placed, name, 3, 2, 6f, name == "kitchen 1" ? 14f : R - 5f, cx, cz, height, set, rng,
+                        g => BuildingGenerator.Kitchen(rng, g), "open 3x2");
+                    Retry(plan, placed, name, 3, 2, R, cx, cz, height, set, rng, g => BuildingGenerator.Kitchen(rng, g), "open 3x2");
+                }
+                else if (name == "defences")
+                {
+                    // Towers just inside the palisade, more of them on a wider ring.
+                    int towers = set.Towers <= 0 ? 0 : Math.Max(set.Towers, (int)Math.Round(set.Towers * R / set.Radius));
+                    float turn = (float)rng.NextDouble() * 90f;
+                    for (int i = 0; i < towers; i++)
+                    {
+                        float a = (turn + i * 360f / towers) * (float)Math.PI / 180f;
+                        float r = R - 3.5f;
+                        TryPlaceAt(plan, placed, $"tower {i + 1}", 2, 2, cx + r * (float)Math.Cos(a), cz + r * (float)Math.Sin(a),
+                            cx, cz, height, set, g => BuildingGenerator.Tower(g), "tower");
+                    }
+                    if (set.Palisade)
+                    {
+                        Palisade(plan, cx, cz, R, height, set, rng);
+                    }
+                }
+                else
+                {
+                    HouseStyle st = BuildingGenerator.RandomFirstHouse(rng);
+                    // Some plots get a bigger house later, which replaces the first; the plot is sized for both.
+                    HouseStyle up = rng.NextDouble() < set.UpgradeShare ? BuildingGenerator.RandomUpgrade(rng) : null;
+                    int w = Math.Max(st.TotalWidth, up?.TotalWidth ?? 0);
+                    int d = Math.Max(st.TotalDepth, up?.TotalDepth ?? 0);
+                    int count = plan.Buildings.Count;
+                    TryPlace(plan, placed, name, w, d, 9f, R - 5f, cx, cz, height, set, rng,
+                        g => BuildingGenerator.House(st, g, rng), st.ToString());
+                    if (up != null && plan.Buildings.Count > count)
+                    {
+                        PlannedBuilding first = plan.Buildings[count];
+                        Add(plan, new List<Placed>(), $"{name} rebuilt", w, d, first.X, first.Z, cx, cz, height,
+                            g => BuildingGenerator.House(up, g, rng), up.ToString());
+                        plan.Buildings[plan.Buildings.Count - 1].Replaces = count;
+                    }
+                }
+            }
+            if (set.Roads)
+            {
+                Roads(plan, placed, cx, cz);
+            }
+            return plan;
+        }
+
+        private const float RoadStep = 2f;
+
+        /// <summary>
+        /// A paved road from the workbench out to the gate, then a dirt path from each building's door to the
+        /// nearest point of that road (to the centre without a gate). Steps that fall on another building are left out.
+        /// </summary>
+        private static void Roads(VillagePlan plan, List<Placed> placed, float cx, float cz)
+        {
+            int workbench = plan.Buildings.FindIndex(b => b.Name == "workbench");
+            float ex = cx, ez = cz;
+            if (plan.HasGate && workbench >= 0)
+            {
+                ex = plan.GateX;
+                ez = plan.GateZ;
+                // Inside the gate: from 3 m off the centre to 1 m short of the palisade.
+                Line(plan, placed, cx, cz, ex, ez, 3f, 1f, true, workbench, -1);
+            }
+            for (int b = 0; b < plan.Buildings.Count; b++)
+            {
+                PlannedBuilding pb = plan.Buildings[b];
+                if (b == workbench || pb.Name == "palisade" || pb.Name.StartsWith("tower") || pb.Replaces >= 0)
+                {
+                    continue;
+                }
+                // The front (-Z) faces the centre; the path starts 1.5 m out from it.
+                Rotate(0f, -(pb.D * BuildingGenerator.Module / 2f + 1.5f), pb.Yaw, out float fx, out float fz);
+                float sx = pb.X + fx, sz = pb.Z + fz;
+                // Nearest point of the main road (centre to gate), or the centre.
+                float tx = cx, tz = cz;
+                if (plan.HasGate)
+                {
+                    float dx = ex - cx, dz = ez - cz;
+                    float len2 = dx * dx + dz * dz;
+                    float t = len2 > 0f ? Math.Max(0f, Math.Min(1f, ((sx - cx) * dx + (sz - cz) * dz) / len2)) : 0f;
+                    tx = cx + t * dx;
+                    tz = cz + t * dz;
+                }
+                Line(plan, placed, sx, sz, tx, tz, 0f, plan.HasGate ? 1f : 3f, false, b, b);
+            }
+        }
+
+        /// <summary>Road steps from (x0, z0) to (x1, z1), leaving out <paramref name="skipStart"/> and <paramref name="skipEnd"/> metres.</summary>
+        private static void Line(VillagePlan plan, List<Placed> placed, float x0, float z0, float x1, float z1,
+            float skipStart, float skipEnd, bool paved, int building, int own)
+        {
+            float dx = x1 - x0, dz = z1 - z0;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < 0.1f)
+            {
+                return;
+            }
+            for (float d = skipStart; d <= len - skipEnd; d += RoadStep)
+            {
+                float x = x0 + dx * d / len, z = z0 + dz * d / len;
+                if (OnBuilding(plan, placed, x, z, own) || NearRoad(plan, x, z, paved ? 0.5f : 1.5f))
+                {
+                    continue;
+                }
+                plan.Roads.Add(new RoadPoint { X = x, Z = z, Paved = paved, Building = building });
+            }
+        }
+
+        private static bool OnBuilding(VillagePlan plan, List<Placed> placed, float x, float z, int own)
+        {
+            for (int b = 0; b < plan.Buildings.Count; b++)
+            {
+                PlannedBuilding pb = plan.Buildings[b];
+                if (b == own || pb.Name == "palisade" || pb.Replaces >= 0)
+                {
+                    continue;
+                }
+                float r = Footprint(pb.W, pb.D) * 0.8f;
+                float dx = x - pb.X, dz = z - pb.Z;
+                if (dx * dx + dz * dz < r * r)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool NearRoad(VillagePlan plan, float x, float z, float within)
+        {
+            foreach (RoadPoint r in plan.Roads)
+            {
+                float dx = x - r.X, dz = z - r.Z;
+                if (dx * dx + dz * dz < within * within)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>A core building with no room near the centre: tries anywhere inside the palisade.</summary>
+        private static void Retry(VillagePlan plan, List<Placed> placed, string name, int w, int d, float R,
+            float cx, float cz, Height height, VillageSettings set, Random rng,
+            Func<BuildingGenerator.GroundBelow, List<PieceSpec>> make, string style)
+        {
+            if (plan.Skipped.Remove(name))
+            {
+                TryPlace(plan, placed, name, w, d, 5f, R - 5f, cx, cz, height, set, rng, make, style);
+            }
         }
 
         /// <summary>Tries plots on rings between <paramref name="rMin"/> and <paramref name="rMax"/>; keeps the flattest.</summary>
@@ -221,6 +453,7 @@ namespace NpcsAlive.Village
             const float step = 2.2f;
             int n = (int)Math.Ceiling(2 * Math.PI * radius / step);
             int gate = rng.Next(n);
+            (float x, float z)? gateAt = null;
             for (int i = 0; i < n; i++)
             {
                 float a = i * 2f * (float)Math.PI / n;
@@ -235,12 +468,19 @@ namespace NpcsAlive.Village
                 float yaw = (float)(Math.Atan2(-Math.Cos(a), -Math.Sin(a)) * 180.0 / Math.PI);
                 if (i == gate)
                 {
+                    gateAt = (x, z);
                     pieces.Add(new PieceSpec { Prefab = "wood_gate", X = x, Y = y + 1f, Z = z, Yaw = yaw, Stage = Stage.Walls });
                 }
                 else
                 {
                     pieces.Add(new PieceSpec { Prefab = "stake_wall", X = x, Y = y - 0.2f, Z = z, Yaw = yaw, Stage = Stage.Walls });
                 }
+            }
+            if (gateAt.HasValue)
+            {
+                plan.HasGate = true;
+                plan.GateX = cx + gateAt.Value.x;
+                plan.GateZ = cz + gateAt.Value.z;
             }
             plan.Buildings.Add(new PlannedBuilding { Name = "palisade", X = cx, Y = 0f, Z = cz, Yaw = 0f, Pieces = pieces, Style = $"{pieces.Count} pieces, gate {gate}" });
         }
