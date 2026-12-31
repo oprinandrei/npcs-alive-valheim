@@ -31,6 +31,9 @@ namespace NpcsAlive.Npc
         /// <summary>While the chests lack materials, the builder gathers them itself, as a gatherer would.</summary>
         private Gatherer _helper;
         private WearNTear _repair;
+        private bool _levelling;
+        private int _levelBuilding, _levelIndex;
+        private Vector3 _levelPoint;
         private readonly List<(float at, ZDOID id, int piece)> _checks = new List<(float, ZDOID, int)>();
 
         public Builder(INpcBody body)
@@ -55,7 +58,7 @@ namespace NpcsAlive.Npc
         public ZDOID Id { get; }
         public string Name { get; }
         public string Role => RoleName;
-        public string JobText => _helper != null ? "Gather" : _repair != null ? "Repair" : _job == BuildJob.Build && _piece >= 0 ? $"Build {Village.Items[_piece].Spec.Prefab}" : _job.ToString();
+        public string JobText => _helper != null ? "Gather" : _repair != null ? "Repair" : _levelling ? "Level" : _job == BuildJob.Build && _piece >= 0 ? $"Build {Village.Items[_piece].Spec.Prefab}" : _job.ToString();
 
         public int CarriedCount
         {
@@ -125,6 +128,11 @@ namespace NpcsAlive.Npc
                 TickRepair(dt);
                 return;
             }
+            if (_levelling)
+            {
+                TickLevel(dt);
+                return;
+            }
             switch (_job)
             {
                 case BuildJob.Build:
@@ -168,9 +176,9 @@ namespace NpcsAlive.Npc
 
         private void Decide()
         {
-            if (_repair != null)
+            if (_repair != null || _levelling)
             {
-                // TickRepair finishes or gives up on its own.
+                // TickRepair and TickLevel finish or give up on their own.
                 return;
             }
             if ((_job == BuildJob.Build || _job == BuildJob.Fetch) && Time.time - _jobSince > _timeout)
@@ -207,6 +215,29 @@ namespace NpcsAlive.Npc
                 return;
             }
             int next = v.Next(Id);
+            // Prepare the ground before the first piece of a building goes up.
+            if (next >= 0)
+            {
+                int b = v.Items[next].Building;
+                if (!v.HasStanding(b) && v.NextLevelPoint(b, out int li, out Vector3 lp))
+                {
+                    _levelling = true;
+                    _levelBuilding = b;
+                    _levelIndex = li;
+                    _levelPoint = lp;
+                    _hammer = Config.LevelSecondsPerPoint.Value;
+                    Start(BuildJob.Build, Vector3.Distance(_body.Position, lp));
+                    _body.Equip(Config.LevelToolPrefab.Value);
+                    Log($"levelling the ground of {v.Plan.Buildings[b].Name} at {Simulation.Anchors.Fmt(lp)}");
+                    return;
+                }
+            }
+            if (next < 0 && !v.Complete)
+            {
+                // Pieces are left, but their plots still have trees, stumps or rocks on them: help clear them.
+                StartGathering("clean ground for the next building");
+                return;
+            }
             Dictionary<string, int> cost = next >= 0 ? Cost(v.Items[next].Spec.Prefab) : null;
             bool carrying = next >= 0 && Covers(_carried, cost);
             Dictionary<string, int> missing = next >= 0 && !carrying ? Missing(_carried, cost) : null;
@@ -232,7 +263,7 @@ namespace NpcsAlive.Npc
                     break;
                 case BuildJob.WaitForMaterials:
                     NpcManager.Instance.MaterialsWaiting++;
-                    StartGathering($"{Fmt(missing)} for {v.Items[next].Spec.Prefab}");
+                    StartGathering($"no {Fmt(missing)} in the chests for {v.Items[next].Spec.Prefab}");
                     break;
                 case BuildJob.Idle:
                     if (_job != BuildJob.Idle)
@@ -247,6 +278,41 @@ namespace NpcsAlive.Npc
                     }
                     break;
             }
+        }
+
+        private void TickLevel(float dt)
+        {
+            if (Time.time - _jobSince > _timeout && WorldScan.FlatSqr(_body.Position, _levelPoint) > 6f * 6f)
+            {
+                NpcManager.Instance.StuckCount++;
+                Log("stuck on the way to level; choosing again");
+                EndLevel();
+                return;
+            }
+            bool near = WorldScan.FlatSqr(_body.Position, _levelPoint) < 2.5f * 2.5f;
+            if (near || _body.MoveTo(dt, _levelPoint, 1.5f))
+            {
+                _body.Face(_levelPoint);
+                _hammer -= dt;
+                if (_hammer <= 0f)
+                {
+                    if (Terrain.Level(_levelPoint))
+                    {
+                        NpcManager.Instance.GroundLevelled++;
+                    }
+                    // One pass: the point is checked again and gets up to 3 passes, as vanilla moves the ground at most 1 m.
+                    Village.MarkLevelled(_levelBuilding, _levelIndex);
+                    EndLevel();
+                }
+            }
+        }
+
+        private void EndLevel()
+        {
+            _levelling = false;
+            _job = BuildJob.None;
+            _decisionTimer = 0f;
+            _body.Equip(Config.BuilderToolPrefab.Value);
         }
 
         private void TickRepair(float dt)
@@ -300,7 +366,7 @@ namespace NpcsAlive.Npc
             _carried.Clear();
             _job = BuildJob.WaitForMaterials;
             _helper = new Gatherer(_body);
-            Log($"no {why} in the chests; gathering");
+            Log($"gathering: {why}");
         }
 
         /// <summary>Back to building once the helper has delivered its load and the chests hold the next piece's materials.</summary>
@@ -312,7 +378,7 @@ namespace NpcsAlive.Npc
             }
             VillageProgress v = Village;
             int next = v.Next(Id);
-            if (next >= 0 && ChestWith(Cost(v.Items[next].Spec.Prefab)) == null)
+            if (next < 0 ? !v.Complete : ChestWith(Cost(v.Items[next].Spec.Prefab)) == null)
             {
                 return;
             }
