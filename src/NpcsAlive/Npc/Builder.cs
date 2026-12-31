@@ -26,6 +26,10 @@ namespace NpcsAlive.Npc
         private int _piece = -1;
         private float _hammer;
         private Container _chest;
+        /// <summary>Seconds spent close to the chest without getting right up to it.</summary>
+        private float _nearChest;
+        /// <summary>The one building of the plan to work on, or null for everything: all buildings, repairs, roads and replacements.</summary>
+        private readonly string _onlyBuilding;
         private Vector3 _wander;
         private bool _announcedDone;
         /// <summary>While the chests lack materials, the builder gathers them itself, as a gatherer would.</summary>
@@ -45,9 +49,10 @@ namespace NpcsAlive.Npc
         private Vector3 _levelPoint;
         private readonly List<(float at, ZDOID id, int piece)> _checks = new List<(float, ZDOID, int)>();
 
-        public Builder(INpcBody body)
+        public Builder(INpcBody body, string onlyBuilding = null)
         {
             _body = body;
+            _onlyBuilding = onlyBuilding;
             Id = body.Zdo.m_uid;
             Name = body.Zdo.GetString(NpcVars.Name, "");
             _home = body.Zdo.GetVec3(NpcVars.Home, body.Position);
@@ -83,6 +88,20 @@ namespace NpcsAlive.Npc
         }
 
         private VillageProgress Village => VillageProgress.For(_home);
+
+        public void Release()
+        {
+            _helper?.Release();
+            WorldScan.ReleaseAll(Id);
+            if (VillageProgress.TryGet(_home, out VillageProgress v))
+            {
+                v.Leave(Id);
+                if (!ReferenceEquals(_repair, null))
+                {
+                    v.ReleaseRepair(_repair);
+                }
+            }
+        }
 
         /// <summary>A piece's vanilla recipe, by item prefab; empty with FreeBuild.</summary>
         public static Dictionary<string, int> Cost(string prefab)
@@ -199,7 +218,14 @@ namespace NpcsAlive.Npc
                         End();
                         break;
                     }
-                    if (_body.MoveTo(dt, _chest.transform.position, Config.ChestRange.Value))
+                    bool atChest = _body.MoveTo(dt, _chest.transform.position, Config.ChestRange.Value);
+                    if (!atChest && WorldScan.FlatSqr(_body.Position, _chest.transform.position) < 6f * 6f)
+                    {
+                        // Something is in the way, such as a new wall or others at the chest: reach over it.
+                        _nearChest += dt;
+                        atChest = _nearChest > 5f;
+                    }
+                    if (atChest)
                     {
                         TakeMaterials();
                         End();
@@ -252,7 +278,7 @@ namespace NpcsAlive.Npc
 
             VillageProgress v = Village;
             // Repairs come first: a damaged wall is worth more than a new one. Vanilla repairs cost nothing.
-            WearNTear damaged = v.NextRepair();
+            WearNTear damaged = _onlyBuilding == null ? v.NextRepair() : null;
             if (damaged != null)
             {
                 v.ClaimRepair(damaged);
@@ -264,7 +290,7 @@ namespace NpcsAlive.Npc
                 return;
             }
             // An old house being replaced comes down piece by piece; its materials go to the new one.
-            int down = v.NextDemolish(Id);
+            int down = NextDemolish(v);
             if (down >= 0)
             {
                 v.Claim(down, Id);
@@ -278,7 +304,7 @@ namespace NpcsAlive.Npc
             // Roads and paths to finished buildings: paved steps when carrying the stone, else fetch it, else paths.
             Dictionary<string, int> roadCost = Terrain.RoadCost(true);
             bool haveStone = Covers(_carried, roadCost);
-            int road = v.NextRoad(Id, true);
+            int road = _onlyBuilding == null ? v.NextRoad(Id, true) : -1;
             if (road >= 0 && v.Plan.Roads[road].Paved && !haveStone)
             {
                 Container stoneChest = ChestWith(roadCost);
@@ -307,7 +333,7 @@ namespace NpcsAlive.Npc
                 Log($"making {(v.Plan.Roads[road].Paved ? "paved road" : "a path")} at {Simulation.Anchors.Fmt(v.RoadPos(road))} ({v.RoadsDone}/{v.Plan.Roads.Count} road steps)");
                 return;
             }
-            int next = v.Next(Id);
+            int next = v.Next(Id, _onlyBuilding);
             // Prepare the ground before the first piece of a building goes up.
             if (next >= 0)
             {
@@ -325,7 +351,7 @@ namespace NpcsAlive.Npc
                     return;
                 }
             }
-            if (next < 0 && v.NextDemolish(Id) >= 0)
+            if (next < 0 && NextDemolish(v) >= 0)
             {
                 // Choosing the next building just began a replacement: take the old house down first.
                 _decisionTimer = 0f;
@@ -378,6 +404,9 @@ namespace NpcsAlive.Npc
                     break;
             }
         }
+
+        /// <summary>The next piece of an old house to take down, or -1; not the work of one that builds a single building.</summary>
+        private int NextDemolish(VillageProgress v) => _onlyBuilding == null ? v.NextDemolish(Id) : -1;
 
         private void TickLevel(float dt)
         {
@@ -589,8 +618,8 @@ namespace NpcsAlive.Npc
                 return;
             }
             VillageProgress v = Village;
-            int next = v.Next(Id);
-            if (v.NextDemolish(Id) < 0 && (next < 0 ? !v.Complete : ChestWith(Cost(v.Items[next].Spec.Prefab)) == null))
+            int next = v.Next(Id, _onlyBuilding);
+            if (NextDemolish(v) < 0 && (next < 0 ? !v.Complete : ChestWith(Cost(v.Items[next].Spec.Prefab)) == null))
             {
                 return;
             }
@@ -606,6 +635,7 @@ namespace NpcsAlive.Npc
         {
             _job = job;
             _jobSince = Time.time;
+            _nearChest = 0f;
             // Running speed, with detours.
             _timeout = Config.MoveTimeoutSeconds.Value + distance;
         }
@@ -832,7 +862,7 @@ namespace NpcsAlive.Npc
         {
             if (Config.LogActions.Value)
             {
-                Jotunn.Logger.LogInfo($"[npc {Id} {Name} builder] {text}");
+                Jotunn.Logger.LogInfo($"[npc {Id} {Name} {(_onlyBuilding == null ? RoleName : Crafter.RoleName)}] {text}");
             }
         }
     }

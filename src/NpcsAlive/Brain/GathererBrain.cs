@@ -21,6 +21,10 @@ namespace NpcsAlive.Brain
         Fell,
         /// <summary>Hit a rock for stone.</summary>
         Mine,
+        /// <summary>Take what is in a treasure chest of the world.</summary>
+        Loot,
+        /// <summary>Get better tools or clothes: from a chest, or crafted at a station.</summary>
+        Gear,
         Wander,
     }
 
@@ -47,6 +51,7 @@ namespace NpcsAlive.Brain
         public float ChopLog = 0.9f;
         public float Fell = 0.5f;
         public float Mine = 0.4f;
+        public float Loot = 2f;
         public float Deliver = 1f;
         /// <summary>Distance at which a target's score halves, in metres.</summary>
         public float DistanceFalloff = 15f;
@@ -83,10 +88,11 @@ namespace NpcsAlive.Brain
                 case Job.ChopLog: weight = w.ChopLog; break;
                 case Job.Fell: weight = w.Fell; break;
                 case Job.Mine: weight = w.Mine; break;
+                case Job.Loot: weight = w.Loot; break;
                 default: return 0f;
             }
-            // Tidying does not gather anything new, so the village's need does not change its value.
-            float need = c.Job == Job.Tidy || c.Clearing ? 1f : needs.Need(c.Resource);
+            // Tidying does not gather anything new, and nobody knows what is in a chest: need does not change their value.
+            float need = c.Job == Job.Tidy || c.Job == Job.Loot || c.Clearing ? 1f : needs.Need(c.Resource);
             if (c.Clearing)
             {
                 weight *= w.Clearing;

@@ -219,6 +219,102 @@ namespace NpcsAlive.Npc
             return stored;
         }
 
+        /// <summary>
+        /// Stores real items, such as looted equipment, keeping their quality and wear: into chests while they have
+        /// room (placing new ones up to MaxChests), else on the ground. Empties <paramref name="from"/>.
+        /// </summary>
+        public static int StoreItems(Vector3 point, Inventory from, ref int dropped, ref int placed)
+        {
+            int stored = 0;
+            Invalidate(point);
+            var chests = new List<Container>(ChestsAt(point));
+            foreach (ItemDrop.ItemData item in new List<ItemDrop.ItemData>(from.GetAllItems()))
+            {
+                from.RemoveItem(item);
+                bool done = false;
+                foreach (Container c in chests)
+                {
+                    if (IsUsable(c) && c.GetInventory().CanAddItem(item, item.m_stack) && c.GetInventory().AddItem(item))
+                    {
+                        done = true;
+                        break;
+                    }
+                }
+                if (!done && Config.AutoPlaceChest.Value && chests.Count < Config.MaxChests.Value)
+                {
+                    Container c = PlaceChest(point, chests.Count);
+                    if (c != null)
+                    {
+                        chests.Add(c);
+                        placed++;
+                        done = c.GetInventory().AddItem(item);
+                    }
+                }
+                if (done)
+                {
+                    stored++;
+                }
+                else
+                {
+                    DropOnGround(point, item);
+                    dropped++;
+                }
+            }
+            Invalidate(point);
+            return stored;
+        }
+
+        /// <summary>A usable chest at the stockpile holding any of the <paramref name="wanted"/> items, or null.</summary>
+        public static Container ChestWithAny(Vector3 point, Dictionary<string, int> wanted)
+        {
+            foreach (Container c in ChestsAt(point))
+            {
+                if (!IsUsable(c))
+                {
+                    continue;
+                }
+                foreach (ItemDrop.ItemData it in c.GetInventory().GetAllItems())
+                {
+                    if (it.m_dropPrefab != null && wanted.ContainsKey(it.m_dropPrefab.name))
+                    {
+                        return c;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Moves up to <paramref name="wanted"/> from a chest into <paramref name="carried"/>.</summary>
+        public static void Take(Vector3 point, Container c, Dictionary<string, int> wanted, Dictionary<string, int> carried)
+        {
+            if (!IsUsable(c))
+            {
+                return;
+            }
+            Inventory inv = c.GetInventory();
+            foreach (KeyValuePair<string, int> kv in wanted)
+            {
+                int need = kv.Value;
+                foreach (ItemDrop.ItemData it in new List<ItemDrop.ItemData>(inv.GetAllItems()))
+                {
+                    if (need <= 0)
+                    {
+                        break;
+                    }
+                    if (it.m_dropPrefab == null || it.m_dropPrefab.name != kv.Key)
+                    {
+                        continue;
+                    }
+                    int n = Mathf.Min(need, it.m_stack);
+                    inv.RemoveItem(it, n);
+                    need -= n;
+                    carried.TryGetValue(kv.Key, out int had);
+                    carried[kv.Key] = had + n;
+                }
+            }
+            Invalidate(point);
+        }
+
         /// <summary>Adds up to <paramref name="amount"/> to a usable chest; returns how many fit.</summary>
         private static int AddTo(Container c, GameObject prefab, ItemDrop drop, int amount)
         {
@@ -270,7 +366,13 @@ namespace NpcsAlive.Npc
             return c;
         }
 
-        private static void DropOnGround(Vector3 point, GameObject prefab, ItemDrop drop, int amount)
+        public static void DropOnGround(Vector3 point, ItemDrop.ItemData item)
+        {
+            Vector2 off = Random.insideUnitCircle * 1.5f;
+            ItemDrop.DropItem(item, item.m_stack, point + new Vector3(off.x, 0.5f, off.y), Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+        }
+
+        public static void DropOnGround(Vector3 point, GameObject prefab, ItemDrop drop, int amount)
         {
             // The prefab's item data may not have its drop prefab set; DropItem instantiates that.
             ItemDrop.ItemData data = drop.m_itemData.Clone();

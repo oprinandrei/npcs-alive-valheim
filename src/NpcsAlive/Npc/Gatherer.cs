@@ -22,7 +22,8 @@ namespace NpcsAlive.Npc
     /// <summary>
     /// Gatherer role, the game side: senses targets around its home anchor, asks <see cref="GathererBrain"/> what
     /// to do, and does it. Picks up loose resources, takes stone, flint and branches from the ground, fells trees,
-    /// cuts logs, mines rocks, and carries everything to the anchor's stockpile chests.
+    /// cuts logs, mines rocks, empties treasure chests, and carries everything to the anchor's stockpile chests. In
+    /// between it improves its own gear (see <see cref="Crafting"/>).
     /// </summary>
     internal sealed class Gatherer : INeeds, INpcRole
     {
@@ -35,8 +36,6 @@ namespace NpcsAlive.Npc
         private readonly Dictionary<string, int> _carried = new Dictionary<string, int>();
         private readonly List<Candidate> _candidates = new List<Candidate>();
         private readonly List<WorldScan.Entry> _entries = new List<WorldScan.Entry>();
-        private readonly int _axeTier;
-        private readonly int _pickaxeTier;
         private float _decisionTimer;
         private float _hitTimer;
         private long _lastOwner;
@@ -48,10 +47,17 @@ namespace NpcsAlive.Npc
         private Vector3 _wander;
         /// <summary>Seconds the current walk may take: MoveTimeoutSeconds plus time for its distance.</summary>
         private float _timeout;
+        /// <summary>Works for a <see cref="Crafter"/>: makes gear for the village, not only its own.</summary>
+        private readonly bool _crafter;
+        private GearTask _gearTask;
+        /// <summary>Seconds spent close to the chest without getting right up to it.</summary>
+        private float _nearChest;
+        private float _nextGearCheck;
 
-        public Gatherer(INpcBody body)
+        public Gatherer(INpcBody body, bool crafter = false)
         {
             _body = body;
+            _crafter = crafter;
             Id = body.Zdo.m_uid;
             Name = body.Zdo.GetString(NpcVars.Name, "");
             _home = body.Zdo.GetVec3(NpcVars.Home, body.Position);
@@ -60,12 +66,11 @@ namespace NpcsAlive.Npc
             // A random first delay staggers NPCs so their decisions do not all land on the same frame.
             _decisionTimer = Random.Range(0f, Config.DecisionIntervalMax.Value);
             _lastOwner = body.Zdo.GetOwner();
-            _axeTier = ToolTier(Config.AxePrefab.Value);
-            _pickaxeTier = ToolTier(Config.PickaxePrefab.Value);
+            _nextGearCheck = Time.time + Random.Range(0f, Config.GearCheckSeconds.Value);
             // Both tools go in the inventory; the one the job needs is equipped.
-            if (!_body.Equip(Config.PickaxePrefab.Value) || !_body.Equip(Config.AxePrefab.Value))
+            if (!_body.EquipTool(GearSlot.Pickaxe) || !_body.EquipTool(GearSlot.Axe))
             {
-                Jotunn.Logger.LogError($"[npc {Id} {Name}] could not equip '{Config.AxePrefab.Value}' and '{Config.PickaxePrefab.Value}'");
+                Jotunn.Logger.LogError($"[npc {Id} {Name}] could not equip its axe and pickaxe");
             }
         }
 
@@ -75,6 +80,29 @@ namespace NpcsAlive.Npc
 
         public string Name { get; }
         public Job CurrentJob => _job;
+
+        public void Release()
+        {
+            EndJob();
+        }
+
+        /// <summary>Whether it can stop here; if not, it takes what it carries to the stockpile first.</summary>
+        public bool HandsFree()
+        {
+            if (_job == Job.Gear)
+            {
+                return false;
+            }
+            if (CarriedCount == 0)
+            {
+                return true;
+            }
+            if (_job != Job.Deliver)
+            {
+                Start(Job.Deliver, default, $"delivering {CarriedCount} items before other work");
+            }
+            return false;
+        }
         public string Role => RoleName;
         public string JobText => _job.ToString();
 
@@ -82,20 +110,13 @@ namespace NpcsAlive.Npc
         {
             get
             {
-                int n = 0;
+                int n = _body.Gear.Loot.NrOfItems();
                 foreach (int v in _carried.Values)
                 {
                     n += v;
                 }
                 return n;
             }
-        }
-
-        private static int ToolTier(string prefab)
-        {
-            GameObject go = ZNetScene.instance.GetPrefab(prefab);
-            ItemDrop item = go != null ? go.GetComponent<ItemDrop>() : null;
-            return item != null ? item.m_itemData.m_shared.m_toolTier : 0;
         }
 
         /// <summary>Runs in place of the creature's AI on every fixed update.</summary>
@@ -157,10 +178,41 @@ namespace NpcsAlive.Npc
                     Container chest = Stockpile.NearestUsableChest(_stockpile, _body.Position);
                     Vector3 dest = chest != null ? chest.transform.position : _stockpile;
                     float range = chest != null ? Config.ChestRange.Value : Config.StockpileRadius.Value * 0.5f;
-                    if (_body.MoveTo(dt, dest, range))
+                    bool there = _body.MoveTo(dt, dest, range);
+                    if (!there && chest != null && WorldScan.FlatSqr(_body.Position, dest) < 6f * 6f)
+                    {
+                        // Something is in the way, such as a new building or others at the chest: reach over it.
+                        _nearChest += dt;
+                        there = _nearChest > 5f;
+                    }
+                    if (there)
                     {
                         Deliver();
                         EndJob();
+                        _decisionTimer = 0f;
+                    }
+                    break;
+                case Job.Loot:
+                    if (target != null && _body.MoveTo(dt, target.transform.position, Config.ChestRange.Value))
+                    {
+                        LootChest((Container)target);
+                        EndJob();
+                        _decisionTimer = 0f;
+                    }
+                    break;
+                case Job.Gear:
+                    GearTask.Result result = _gearTask.Tick(dt);
+                    if (result != GearTask.Result.Running)
+                    {
+                        Log(_gearTask.Outcome);
+                        // After a success there may be more to improve right away.
+                        _nextGearCheck = result == GearTask.Result.Done ? 0f : Time.time + Config.GearCheckSeconds.Value;
+                        EndJob();
+                        if (CarriedCount > 0)
+                        {
+                            // What it made for others, the item it replaced, or ingredients left over.
+                            Start(Job.Deliver, default, null);
+                        }
                         _decisionTimer = 0f;
                     }
                     break;
@@ -205,7 +257,7 @@ namespace NpcsAlive.Npc
                 // Big rocks take many hits: stop now and then to pick up what fell.
                 EndJob();
             }
-            else if ((_job == Job.Pickup || _job == Job.Tidy || _job == Job.Pick) && _target.Component == null)
+            else if ((_job == Job.Pickup || _job == Job.Tidy || _job == Job.Pick || _job == Job.Loot) && _target.Component == null)
             {
                 // Someone else took it, or it despawned.
                 EndJob();
@@ -226,7 +278,7 @@ namespace NpcsAlive.Npc
                 _jobSince = Time.time;
                 Log($"slow delivery, {Mathf.Sqrt(WorldScan.FlatSqr(_body.Position, _stockpile)):0} m from the stockpile; still going");
             }
-            else if (_job != Job.None && _job != Job.Wander && _job != Job.Deliver && Time.time - _jobSince > _timeout
+            else if (_job != Job.None && _job != Job.Wander && _job != Job.Deliver && _job != Job.Gear && Time.time - _jobSince > _timeout
                 && !(working && _hits > 0))
             {
                 // An item it cannot walk right up to (inside a building, behind a wall) but is close to: reach for it.
@@ -273,8 +325,14 @@ namespace NpcsAlive.Npc
         /// <summary>Senses the closest target of each kind and lets the brain score them.</summary>
         private void Choose()
         {
+            if (TryImproveGear())
+            {
+                return;
+            }
             Vector3 pos = _body.Position;
             float work = Config.WorkRadius.Value;
+            int axeTier = _body.Gear.ToolTier(GearSlot.Axe);
+            int pickaxeTier = _body.Gear.ToolTier(GearSlot.Pickaxe);
             float stockR = Config.StockpileRadius.Value * Config.StockpileRadius.Value;
             _candidates.Clear();
             _entries.Clear();
@@ -286,18 +344,20 @@ namespace NpcsAlive.Npc
                 Stockpile.HasRoomFor(_stockpile, ZNetScene.instance.GetPrefab(e.Resource)),
                 center: _stockpile);
             Sense(WorldScan.Kind.Pickable, Job.Pick, pos, work, e => true);
-            Sense(WorldScan.Kind.Log, Job.ChopLog, pos, work, e => e.MinToolTier <= _axeTier);
-            Sense(WorldScan.Kind.Tree, Job.Fell, pos, work, e => e.MinToolTier <= _axeTier);
-            Sense(WorldScan.Kind.Rock, Job.Mine, pos, work, e => e.MinToolTier <= _pickaxeTier);
+            Sense(WorldScan.Kind.Log, Job.ChopLog, pos, work, e => e.MinToolTier <= axeTier);
+            Sense(WorldScan.Kind.Tree, Job.Fell, pos, work, e => e.MinToolTier <= axeTier);
+            Sense(WorldScan.Kind.Rock, Job.Mine, pos, work, e => e.MinToolTier <= pickaxeTier);
+            // Another NPC may have emptied it since the scan.
+            Sense(WorldScan.Kind.LootChest, Job.Loot, pos, work, e => ((Container)e.Component).GetInventory().NrOfItems() > 0);
             // Trees, logs and rocks standing where the village plans to build.
             if (VillageProgress.TryGet(_home, out VillageProgress village))
             {
                 float r = Config.VillageRadius.Value + 3f;
-                Sense(WorldScan.Kind.Tree, Job.Fell, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
-                Sense(WorldScan.Kind.Log, Job.ChopLog, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
-                Sense(WorldScan.Kind.Rock, Job.Mine, pos, r, e => e.MinToolTier <= _pickaxeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+                Sense(WorldScan.Kind.Tree, Job.Fell, pos, r, e => e.MinToolTier <= axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+                Sense(WorldScan.Kind.Log, Job.ChopLog, pos, r, e => e.MinToolTier <= axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+                Sense(WorldScan.Kind.Rock, Job.Mine, pos, r, e => e.MinToolTier <= pickaxeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
                 // Stumps are cut only where the village builds.
-                Sense(WorldScan.Kind.Stump, Job.Fell, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+                Sense(WorldScan.Kind.Stump, Job.Fell, pos, r, e => e.MinToolTier <= axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
             }
 
             Job job = GathererBrain.Choose(_candidates, CarriedCount, Config.CarryCapacity.Value, this, Weights(), out Candidate best, out float score);
@@ -324,6 +384,26 @@ namespace NpcsAlive.Npc
                     Start(job, e, why);
                     break;
             }
+        }
+
+        /// <summary>With empty hands, now and then: starts getting better gear if the stockpile allows it.</summary>
+        private bool TryImproveGear()
+        {
+            if (Time.time < _nextGearCheck || CarriedCount > 0)
+            {
+                return false;
+            }
+            // Making gear is the crafter's work, so it looks more often.
+            _nextGearCheck = Time.time + (_crafter ? 5f : Config.GearCheckSeconds.Value) * Random.Range(0.8f, 1.2f);
+            GearPlan plan = _crafter ? Crafting.FindOrder(Id, _body, _stockpile) : Crafting.Find(_body.Gear, _stockpile, _body.Position);
+            if (plan == null)
+            {
+                return false;
+            }
+            var task = new GearTask(plan, _body, _stockpile, _carried, SaveCarried, Name);
+            Start(Job.Gear, default, task.Describe());
+            _gearTask = task;
+            return true;
         }
 
         /// <summary>The runners-up, for the log: shows why the brain chose what it did.</summary>
@@ -365,6 +445,7 @@ namespace NpcsAlive.Npc
                     ChopLog = Config.WeightChopLog.Value,
                     Fell = Config.WeightFell.Value,
                     Mine = Config.WeightMine.Value,
+                    Loot = Config.WeightLoot.Value,
                     Deliver = Config.WeightDeliver.Value,
                     DistanceFalloff = Config.DistanceFalloff.Value,
                     Clearing = Config.WeightClearing.Value,
@@ -380,6 +461,11 @@ namespace NpcsAlive.Npc
             if (string.IsNullOrEmpty(resource))
             {
                 return 0.5f;
+            }
+            _carried.TryGetValue(resource, out int carried);
+            if (Crafting.IsWanted(_stockpile, resource, carried))
+            {
+                return Config.DemandBoost.Value;
             }
             // The village comes first: what the builders need for their next pieces and the chests lack.
             if (VillageProgress.TryGet(_home, out VillageProgress village) && village.Soon.Count > 0)
@@ -428,6 +514,7 @@ namespace NpcsAlive.Npc
             _job = job;
             _target = target;
             _jobSince = Time.time;
+            _nearChest = 0f;
             float dist = target.Component != null ? Vector3.Distance(_body.Position, target.Component.transform.position) : 0f;
             // About 1 m/s walking, with detours.
             _timeout = Config.MoveTimeoutSeconds.Value + dist;
@@ -436,11 +523,11 @@ namespace NpcsAlive.Npc
             WorldScan.Claim(target.Component, Id);
             if (job == Job.Fell || job == Job.ChopLog)
             {
-                _body.Equip(Config.AxePrefab.Value);
+                _body.EquipTool(GearSlot.Axe);
             }
             else if (job == Job.Mine)
             {
-                _body.Equip(Config.PickaxePrefab.Value);
+                _body.EquipTool(GearSlot.Pickaxe);
             }
             if (log != null)
             {
@@ -453,6 +540,11 @@ namespace NpcsAlive.Npc
             WorldScan.ReleaseAll(Id);
             _job = Job.None;
             _target = default;
+            if (_gearTask != null)
+            {
+                _gearTask = null;
+                _body.SetCraftingAnimation(0);
+            }
         }
 
         /// <summary>
@@ -531,10 +623,86 @@ namespace NpcsAlive.Npc
             }
             string name = WorldScan.PrefabName(item.gameObject);
             int stack = item.m_itemData.m_stack;
+            if (Gear.IsEquipment(item.m_itemData))
+            {
+                ItemDrop.ItemData data = item.m_itemData.Clone();
+                data.m_dropPrefab = ObjectDB.instance.GetItemPrefab(name);
+                if (data.m_dropPrefab == null || !TakeEquipment(data))
+                {
+                    _skipUntil[item.GetInstanceID()] = Time.time + Config.TargetRetrySeconds.Value;
+                    return;
+                }
+                ZNetScene.instance.Destroy(item.gameObject);
+                NpcManager.Instance.ItemsPicked++;
+                return;
+            }
             ZNetScene.instance.Destroy(item.gameObject);
             Carry(name, stack);
             NpcManager.Instance.ItemsPicked += stack;
             Log($"picked up {stack} {name}; carrying {CarriedCount}");
+        }
+
+        /// <summary>Uses a piece of equipment if it beats the current one, else carries it. False when there is no room.</summary>
+        private bool TakeEquipment(ItemDrop.ItemData item)
+        {
+            if (!_body.Gear.Take(item, out bool used))
+            {
+                return false;
+            }
+            Log($"found {Gear.Name(item)} (quality {item.m_quality}) and {(used ? "uses it" : "carries it to the stockpile")}");
+            return true;
+        }
+
+        /// <summary>Takes what fits from a treasure chest; it comes back for the rest.</summary>
+        private void LootChest(Container chest)
+        {
+            if (!Stockpile.IsUsable(chest))
+            {
+                _skipUntil[chest.GetInstanceID()] = Time.time + Config.TargetRetrySeconds.Value;
+                return;
+            }
+            Inventory inv = chest.GetInventory();
+            chest.m_openEffects.Create(chest.transform.position, chest.transform.rotation);
+            int took = 0;
+            bool full = false;
+            foreach (ItemDrop.ItemData item in new List<ItemDrop.ItemData>(inv.GetAllItems()))
+            {
+                if (item.m_dropPrefab == null || item.m_shared.m_questItem)
+                {
+                    continue;
+                }
+                int n = Mathf.Min(item.m_stack, Config.CarryCapacity.Value - CarriedCount);
+                if (n <= 0)
+                {
+                    full = true;
+                    break;
+                }
+                full |= n < item.m_stack;
+                if (Gear.IsEquipment(item))
+                {
+                    inv.RemoveItem(item);
+                    if (!TakeEquipment(item))
+                    {
+                        inv.AddItem(item);
+                        full = true;
+                        break;
+                    }
+                }
+                else
+                {
+                    string name = item.m_dropPrefab.name;
+                    inv.RemoveItem(item, n);
+                    Carry(name, n);
+                    Log($"took {n} {name} from {chest.name}");
+                }
+                took += n;
+            }
+            if (!full)
+            {
+                chest.m_nview.GetZDO().Set(WorldScan.LootedVar, true);
+                NpcManager.Instance.ChestsLooted += took > 0 ? 1 : 0;
+            }
+            Log($"looted {took} items from {chest.name}{(full ? "; more is left" : "")}; carrying {CarriedCount}");
         }
 
         /// <summary>
@@ -573,6 +741,11 @@ namespace NpcsAlive.Npc
             int stored = Stockpile.Store(_stockpile, _carried, out int dropped, out int placed);
             _carried.Clear();
             SaveCarried();
+            if (_body.Gear.Loot.NrOfItems() > 0)
+            {
+                stored += Stockpile.StoreItems(_stockpile, _body.Gear.Loot, ref dropped, ref placed);
+                _body.Gear.SaveLoot();
+            }
             NpcManager mgr = NpcManager.Instance;
             mgr.ItemsDelivered += total;
             mgr.ItemsInChests += stored;
@@ -611,7 +784,7 @@ namespace NpcsAlive.Npc
         {
             if (Config.LogActions.Value)
             {
-                Jotunn.Logger.LogInfo($"[npc {Id} {Name}] {text}");
+                Jotunn.Logger.LogInfo($"[npc {Id} {Name}{(_crafter ? " " + Crafter.RoleName : "")}] {text}");
             }
         }
     }

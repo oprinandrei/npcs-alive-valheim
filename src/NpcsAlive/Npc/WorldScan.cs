@@ -21,7 +21,12 @@ namespace NpcsAlive.Npc
             Item,
             /// <summary>A tree stump: only cut when it stands on a building plot.</summary>
             Stump,
+            /// <summary>A chest the world generated with loot in it, such as those in ruins; never one a player built.</summary>
+            LootChest,
         }
+
+        /// <summary>Set on a world chest once NPCs emptied it: what is in it later was put there by a player.</summary>
+        public const string LootedVar = "na_looted";
 
         internal struct Entry
         {
@@ -34,7 +39,7 @@ namespace NpcsAlive.Npc
 
         private static readonly List<Entry>[] s_lists =
         {
-            new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(),
+            new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(),
         };
         /// <summary>Cell size of the position index, in metres.</summary>
         private const float CellSize = 16f;
@@ -43,7 +48,7 @@ namespace NpcsAlive.Npc
         private static readonly Dictionary<long, List<Entry>>[] s_grids =
         {
             new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
-            new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
+            new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
         };
         private static readonly List<List<Entry>> s_cellPool = new List<List<Entry>>();
         private static readonly List<Container> s_chests = new List<Container>();
@@ -129,6 +134,10 @@ namespace NpcsAlive.Npc
                     {
                         s_chests.Add(c);
                     }
+                    else if (Config.LootChests.Value && IsLootChest(c, view))
+                    {
+                        Add(Kind.LootChest, c, "", 0);
+                    }
                 }
                 else
                 {
@@ -139,7 +148,7 @@ namespace NpcsAlive.Npc
 
         /// <summary>
         /// A dropped item gatherers fetch: listed in PickupItems, or of a PickupItemTypes type (resources, food,
-        /// trophies by default). Not equipment, whose quality and wear carrying by name would lose, and not live fish.
+        /// trophies by default), or equipment (LootEquipment). Not live fish.
         /// </summary>
         private static bool IsWantedItem(GameObject go, ItemDrop item, string name)
         {
@@ -151,7 +160,18 @@ namespace NpcsAlive.Npc
             {
                 return false;
             }
-            return s_itemTypes.Contains(item.m_itemData.m_shared.m_itemType);
+            return s_itemTypes.Contains(item.m_itemData.m_shared.m_itemType)
+                || (Config.LootEquipment.Value && !item.m_itemData.m_shared.m_questItem && Gear.IsEquipment(item.m_itemData));
+        }
+
+        private static bool IsLootChest(Container c, ZNetView view)
+        {
+            // Dungeon interiors are high above the ground, where no NPC can walk to.
+            return c.m_defaultItems != null && c.m_defaultItems.m_drops.Count > 0
+                && (c.m_piece == null || !c.m_piece.IsPlacedByPlayer())
+                && c.GetInventory() != null && c.GetInventory().NrOfItems() > 0
+                && view.IsValid() && !view.GetZDO().GetBool(LootedVar)
+                && !Character.InInterior(c.transform.position);
         }
 
         private static void Add(Kind kind, MonoBehaviour c, string resource, int tier)
@@ -329,6 +349,13 @@ namespace NpcsAlive.Npc
                 }
             }
             return false;
+        }
+
+        /// <summary>Whether gatherers can get <paramref name="resource"/> from something standing or lying around.</summary>
+        public static bool HasSource(string resource, Vector3 center, float radius)
+        {
+            return Any(Kind.Tree, center, radius, e => e.Resource == resource) || Any(Kind.Log, center, radius, e => e.Resource == resource)
+                || Any(Kind.Pickable, center, radius, e => e.Resource == resource) || Any(Kind.Rock, center, radius, e => e.Resource == resource);
         }
 
         public static bool FindClosest(Kind kind, Vector3 from, Vector3 home, float workRadius, ZDOID me,

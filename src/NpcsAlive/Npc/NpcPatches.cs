@@ -27,7 +27,8 @@ namespace NpcsAlive.Npc
 
     /// <summary>
     /// Logs every hit an NPC takes on the server (to find out what kills them) and, if configured, ignores
-    /// impacts: falling trees and rolling logs, which hit the NPC that just cut them.
+    /// impacts: falling trees and rolling logs, which hit the NPC that just cut them. Applies worn armour, which
+    /// vanilla does only for players.
     /// </summary>
     [HarmonyPatch(typeof(Character), nameof(Character.RPC_Damage))]
     internal static class NpcDamagePatch
@@ -42,13 +43,18 @@ namespace NpcsAlive.Npc
             Character attacker = hit.GetAttacker();
             // Falling trees hit as Tree, rolling logs as Impact.
             bool ignore = (hit.m_hitType == HitData.HitType.Tree || hit.m_hitType == HitData.HitType.Impact) && Config.IgnoreImpactDamage.Value;
+            float armor = !ignore && __instance is Humanoid h ? Gear.Armor(h) : 0f;
             Jotunn.Logger.LogInfo(
                 $"[npc {view.GetZDO().m_uid}] hit: {hit.m_hitType} {hit.GetTotalDamage():0.0} dmg from " +
-                $"{(attacker != null ? attacker.name : "nothing")}, health {__instance.GetHealth():0.0}/{__instance.GetMaxHealth():0}" +
+                $"{(attacker != null ? attacker.name : "nothing")}, health {__instance.GetHealth():0.0}/{__instance.GetMaxHealth():0}, armor {armor:0}" +
                 (ignore ? " (ignored)" : ""));
             if (ignore)
             {
                 NpcManager.Instance.ImpactsIgnored++;
+            }
+            else if (armor > 0f)
+            {
+                hit.ApplyArmor(armor);
             }
             return !ignore;
         }
@@ -64,6 +70,11 @@ namespace NpcsAlive.Npc
             {
                 NpcManager.Instance.Deaths++;
                 Jotunn.Logger.LogWarning($"[npc {view.GetZDO().m_uid} {view.GetZDO().GetString(NpcVars.Name, "")}] died at {Simulation.Anchors.Fmt(__instance.transform.position)}");
+                if (Config.DropOnDeath.Value)
+                {
+                    int dropped = Gear.DropBelongings(view.GetZDO(), __instance.transform.position);
+                    Jotunn.Logger.LogInfo($"[npc {view.GetZDO().m_uid}] left {dropped} items behind");
+                }
             }
         }
     }

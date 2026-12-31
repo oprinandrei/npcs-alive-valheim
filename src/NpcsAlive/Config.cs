@@ -55,6 +55,16 @@ namespace NpcsAlive
         public static ConfigEntry<string> StockTargets;
         public static ConfigEntry<int> DefaultStockTarget;
 
+        public static ConfigEntry<bool> LootChests;
+        public static ConfigEntry<bool> LootEquipment;
+        public static ConfigEntry<bool> CraftGear;
+        public static ConfigEntry<string> GearSlots;
+        public static ConfigEntry<float> CraftSeconds;
+        public static ConfigEntry<float> GearCheckSeconds;
+        public static ConfigEntry<bool> DropOnDeath;
+        public static ConfigEntry<string> CrafterStock;
+        public static ConfigEntry<float> WeightLoot;
+
         public static ConfigEntry<float> StatsLogIntervalSeconds;
         public static ConfigEntry<bool> LogActions;
         public static ConfigEntry<bool> LogChoiceDetails;
@@ -120,6 +130,7 @@ namespace NpcsAlive
             WeightChopLog = f.Bind("Gatherer weights", "ChopLog", 0.9f, "Cutting a fallen log.");
             WeightFell = f.Bind("Gatherer weights", "Fell", 0.5f, "Felling a standing tree.");
             WeightMine = f.Bind("Gatherer weights", "Mine", 0.4f, "Mining a rock.");
+            WeightLoot = f.Bind("Gatherer weights", "Loot", 2f, "Emptying a treasure chest of the world.");
             DemandPieces = f.Bind("Gatherer weights", "DemandPieces", 30,
                 "How many of the builders' next pieces count as their demand. Materials for them that the chests lack come first for gatherers.");
             DemandBoost = f.Bind("Gatherer weights", "DemandBoost", 2f,
@@ -136,7 +147,7 @@ namespace NpcsAlive
             PickupItems = f.Bind("Carrying", "PickupItems", "Wood,FineWood,RoundLog,Stone,Flint,Resin",
                 "Item prefabs NPCs always pick up and carry to the stockpile, whatever their type.");
             PickupItemTypes = f.Bind("Carrying", "PickupItemTypes", "Material,Consumable,Trophy",
-                "Dropped items of these types are picked up too, so any dropped resource is fetched. Equipment is left out by default: carried items keep only their name and count, not quality or wear.");
+                "Dropped items of these types are picked up too, so any dropped resource is fetched. For equipment, see LootEquipment.");
             PickupRange = f.Bind("Carrying", "PickupRange", 1.5f, "Distance at which the NPC picks an item up, in metres.");
             CarryCapacity = f.Bind("Carrying", "CarryCapacity", 50, "Items an NPC carries before it walks to the stockpile.");
 
@@ -148,6 +159,21 @@ namespace NpcsAlive
             StockTargets = f.Bind("Stockpile", "StockTargets", "Wood:200,Stone:100,Flint:30",
                 "How much of each item a stockpile aims for. The closer to it, the less gatherers want that item.");
             DefaultStockTarget = f.Bind("Stockpile", "DefaultStockTarget", 50, "Target for items not in StockTargets.");
+
+            LootChests = f.Bind("Loot and crafting", "LootChests", true,
+                "Gatherers empty treasure chests the world generated in their work area. Never chests a player built.");
+            LootEquipment = f.Bind("Loot and crafting", "LootEquipment", true,
+                "Gatherers pick up dropped weapons, tools and armour, with their quality and wear. They use what is better than their own and store the rest.");
+            CraftGear = f.Bind("Loot and crafting", "CraftGear", true,
+                "NPCs craft and upgrade their own gear with the game's recipes: ingredients from the stockpile chests, at a station of the level the recipe needs, within VillageRadius of the anchor.");
+            GearSlots = f.Bind("Loot and crafting", "GearSlots", "Axe,Pickaxe,Chest,Legs,Helmet,Shoulder",
+                "Gear NPCs craft, or take from the stockpile and loot for their own use. For example, \"Axe,Pickaxe\" keeps the clothes they were given.");
+            CraftSeconds = f.Bind("Loot and crafting", "CraftSeconds", 4f, "Seconds of work at the station per item.");
+            GearCheckSeconds = f.Bind("Loot and crafting", "GearCheckSeconds", 20f, "Seconds between an NPC's looks for better gear; it looks when its hands are empty.");
+            CrafterStock = f.Bind("Loot and crafting", "CrafterStock", "ArrowWood:60,Torch:5",
+                "Items a crafter keeps in the stockpile once everyone has their gear, as Item:count. Any item with a recipe works, if the village has its station.");
+            DropOnDeath = f.Bind("Loot and crafting", "DropOnDeath", true,
+                "A dying NPC drops what it carries and the gear it crafted or looted. Its starter tools and clothes are not dropped.");
 
             LogActions = f.Bind("Logging", "LogActions", true, "Log NPC actions: choices with scores, felled trees, mined rocks, deliveries, stuck walks.");
             LogChoiceDetails = f.Bind("Logging", "LogChoiceDetails", false,

@@ -18,6 +18,15 @@ namespace NpcsAlive.Npc
         /// <summary>The equipped tool, or null.</summary>
         ItemDrop.ItemData Tool { get; }
 
+        /// <summary>The equipment the NPC owns and the looted equipment it carries.</summary>
+        Gear Gear { get; }
+
+        /// <summary>Takes its own axe or pickaxe in hand, or the starter one while it owns none.</summary>
+        bool EquipTool(GearSlot slot);
+
+        /// <summary>Plays a crafting station's use animation; 0 stops it.</summary>
+        void SetCraftingAnimation(int animation);
+
         /// <summary>Puts an item from its prefab name in the body's hands, replacing what it held; the old one stays in the inventory.</summary>
         bool Equip(string itemPrefab);
 
@@ -37,11 +46,22 @@ namespace NpcsAlive.Npc
 
         private readonly MonsterAI _ai;
         private readonly Humanoid _humanoid;
+        private readonly bool _hasCraftingAnimation;
+        private int _craftingAnimation;
 
         public CreatureBody(MonsterAI ai)
         {
             _ai = ai;
             _humanoid = ai.GetComponent<Humanoid>();
+            Gear = new Gear(ai.m_nview.GetZDO(), _humanoid);
+            Animator animator = _humanoid.m_zanim != null ? _humanoid.m_zanim.m_animator : null;
+            if (animator != null)
+            {
+                foreach (AnimatorControllerParameter p in animator.parameters)
+                {
+                    _hasCraftingAnimation |= p.name == "crafting";
+                }
+            }
             if (ai.m_pathAgentType == Pathfinding.AgentType.Humanoid)
             {
                 // FallenWarrior swims; NPCs walk round water instead.
@@ -55,6 +75,36 @@ namespace NpcsAlive.Npc
         public Vector3 Position => _ai.transform.position;
         public Character Character => _ai.m_character;
         public ItemDrop.ItemData Tool => _humanoid != null ? _humanoid.GetCurrentWeapon() : null;
+
+        public Gear Gear { get; }
+
+        public void SetCraftingAnimation(int animation)
+        {
+            if (_hasCraftingAnimation && _craftingAnimation != animation)
+            {
+                _craftingAnimation = animation;
+                _humanoid.m_zanim.SetInt("crafting", animation);
+            }
+        }
+
+        public bool EquipTool(GearSlot slot)
+        {
+            ItemDrop.ItemData item = Gear.Owned(slot);
+            if (item == null)
+            {
+                return Equip(slot == GearSlot.Axe ? Config.AxePrefab.Value : Config.PickaxePrefab.Value);
+            }
+            ItemDrop.ItemData current = _humanoid.m_rightItem;
+            if (current == item)
+            {
+                return true;
+            }
+            if (current != null)
+            {
+                _humanoid.UnequipItem(current, false);
+            }
+            return _humanoid.EquipItem(item, false);
+        }
 
         public bool Equip(string itemPrefab)
         {

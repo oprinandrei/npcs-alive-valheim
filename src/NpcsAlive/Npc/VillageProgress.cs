@@ -731,11 +731,12 @@ namespace NpcsAlive.Npc
         /// The next piece for this builder. Builders spread over the buildings: each keeps to its building until it
         /// is done, then takes the first building in plan order (workbench first) that no other builder is on;
         /// only when every open building has someone does it help on one. Pieces go in build order within a
-        /// building; never one that is built, failed, or taken by another builder. -1 when nothing can be built now.
+        /// building; never one that is built, failed, or taken by another builder. Only of
+        /// <paramref name="onlyBuilding"/> when given. -1 when nothing can be built now.
         /// </summary>
-        public int Next(ZDOID builder)
+        public int Next(ZDOID builder, string onlyBuilding = null)
         {
-            if (_working.TryGetValue(builder, out (int building, float time) mine))
+            if (_working.TryGetValue(builder, out (int building, float time) mine) && IsNamed(mine.building, onlyBuilding))
             {
                 int own = FirstOpen(mine.building, builder);
                 if (own >= 0)
@@ -755,6 +756,10 @@ namespace NpcsAlive.Npc
             int shared = -1;
             for (int b = 0; b < Plan.Buildings.Count; b++)
             {
+                if (!IsNamed(b, onlyBuilding))
+                {
+                    continue;
+                }
                 int i = FirstOpen(b, builder);
                 if (i < 0)
                 {
@@ -775,6 +780,21 @@ namespace NpcsAlive.Npc
                 _working[builder] = (Items[shared].Building, Time.time);
             }
             return shared;
+        }
+
+        private bool IsNamed(int b, string building) => building == null || Plan.Buildings[b].Name == building;
+
+        /// <summary>Whether a building of this name still has pieces to build.</summary>
+        public bool HasUnbuilt(string building)
+        {
+            for (int b = 0; b < Plan.Buildings.Count; b++)
+            {
+                if (Plan.Buildings[b].Name == building && !BuildingDone(b))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>First piece of building <paramref name="b"/> this builder can take, in build order, or -1.</summary>
@@ -856,6 +876,14 @@ namespace NpcsAlive.Npc
             {
                 _claims.Remove(i);
             }
+        }
+
+        /// <summary>A builder that is gone, moved or has other work: frees its pieces, road step and building.</summary>
+        public void Leave(ZDOID builder)
+        {
+            Release(builder);
+            ReleaseRoad(builder);
+            _working.Remove(builder);
         }
 
         /// <summary>"workbench 25/25, storage 10/53, ..." for na_village.</summary>
