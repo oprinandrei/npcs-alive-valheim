@@ -31,6 +31,9 @@ namespace NpcsAlive
         public static ConfigEntry<float> WeightFell;
         public static ConfigEntry<float> WeightMine;
         public static ConfigEntry<float> WeightClearing;
+        public static ConfigEntry<int> DemandPieces;
+        public static ConfigEntry<float> DemandBoost;
+        public static ConfigEntry<float> DemandOthers;
         public static ConfigEntry<float> WeightDeliver;
         public static ConfigEntry<float> DistanceFalloff;
         public static ConfigEntry<bool> PrioritizeDrops;
@@ -57,6 +60,9 @@ namespace NpcsAlive
         public static ConfigEntry<float> BuildRange;
         public static ConfigEntry<bool> FreeBuild;
         public static ConfigEntry<float> RepairBelowHealth;
+        public static ConfigEntry<bool> LevelGround;
+        public static ConfigEntry<string> LevelToolPrefab;
+        public static ConfigEntry<float> LevelSecondsPerPoint;
         public static ConfigEntry<string> PlanTestAt;
         public static ConfigEntry<float> VillageRadius;
         public static ConfigEntry<int> HousesPerVillage;
@@ -95,6 +101,12 @@ namespace NpcsAlive
             WeightChopLog = f.Bind("Gatherer weights", "ChopLog", 0.9f, "Cutting a fallen log.");
             WeightFell = f.Bind("Gatherer weights", "Fell", 0.5f, "Felling a standing tree.");
             WeightMine = f.Bind("Gatherer weights", "Mine", 0.4f, "Mining a rock.");
+            DemandPieces = f.Bind("Gatherer weights", "DemandPieces", 30,
+                "How many of the builders' next pieces count as their demand. Materials for them that the chests lack come first for gatherers.");
+            DemandBoost = f.Bind("Gatherer weights", "DemandBoost", 2f,
+                "Need of a material the builders' next pieces lack (a fully needed resource is 1).");
+            DemandOthers = f.Bind("Gatherer weights", "DemandOthers", 0.2f,
+                "While the builders lack something, the need of every other resource is multiplied by this.");
             WeightClearing = f.Bind("Gatherer weights", "Clearing", 3f,
                 "Multiplies Fell, ChopLog or Mine for a tree, log or rock standing on a planned, unbuilt part of the village; such targets are scored as if the stockpile needed them fully.");
             WeightDeliver = f.Bind("Gatherer weights", "Deliver", 1f, "Delivering, multiplied by how full the NPC is; always chosen when full.");
@@ -124,6 +136,10 @@ namespace NpcsAlive
             BuilderToolPrefab = f.Bind("Builder", "BuilderToolPrefab", "Hammer", "Item prefab a builder holds.");
             BuildSecondsPerPiece = f.Bind("Builder", "BuildSecondsPerPiece", 3f, "Seconds of hammering before a piece appears.");
             BuildRange = f.Bind("Builder", "BuildRange", 2.5f, "How close a builder walks to a piece's spot before hammering, in metres.");
+            LevelGround = f.Bind("Builder", "LevelGround", true,
+                "Builders level the ground under each house, storage, kitchen and workbench (and a metre round it) before building, with the hoe's level-ground operation; floors then go on the mean ground height without posts. Only for villages planned from now on: an existing village keeps its plan.");
+            LevelToolPrefab = f.Bind("Builder", "LevelToolPrefab", "Hoe", "Item a builder levels with; its level-ground piece is used.");
+            LevelSecondsPerPoint = f.Bind("Builder", "LevelSecondsPerPoint", 1.5f, "Seconds of work per 2 m patch of levelled ground.");
             RepairBelowHealth = f.Bind("Builder", "RepairBelowHealth", 0.5f,
                 "Builders repair pieces in their village below this share of full health (0-1), most damaged first, before building anything new. Repairs are free, as in vanilla.");
             FreeBuild = f.Bind("Debug", "FreeBuild", false, "Builders place pieces without paying their recipe.");

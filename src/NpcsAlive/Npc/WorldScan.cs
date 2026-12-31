@@ -19,6 +19,8 @@ namespace NpcsAlive.Npc
             Rock,
             Pickable,
             Item,
+            /// <summary>A tree stump: only cut when it stands on a building plot.</summary>
+            Stump,
         }
 
         internal struct Entry
@@ -32,7 +34,7 @@ namespace NpcsAlive.Npc
 
         private static readonly List<Entry>[] s_lists =
         {
-            new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(),
+            new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(), new List<Entry>(),
         };
         /// <summary>Cell size of the position index, in metres.</summary>
         private const float CellSize = 16f;
@@ -41,7 +43,7 @@ namespace NpcsAlive.Npc
         private static readonly Dictionary<long, List<Entry>>[] s_grids =
         {
             new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
-            new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
+            new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(), new Dictionary<long, List<Entry>>(),
         };
         private static readonly List<List<Entry>> s_cellPool = new List<List<Entry>>();
         private static readonly List<Container> s_chests = new List<Container>();
@@ -191,6 +193,12 @@ namespace NpcsAlive.Npc
             }
             else if (go.TryGetComponent(out Destructible d))
             {
+                if (d.m_destructibleType == DestructibleType.Tree)
+                {
+                    // Stumps left by felled trees.
+                    Add(Kind.Stump, d, "Wood", d.m_minToolTier);
+                    return;
+                }
                 rock = d;
                 tier = d.m_minToolTier;
             }
@@ -297,6 +305,32 @@ namespace NpcsAlive.Npc
         /// <paramref name="workRadius"/> of <paramref name="home"/>, that <paramref name="accept"/> allows and that no
         /// other NPC has claimed.
         /// </summary>
+        /// <summary>Whether any entry of <paramref name="kind"/> within <paramref name="radius"/> of <paramref name="center"/> passes <paramref name="accept"/>, claimed or not.</summary>
+        public static bool Any(Kind kind, Vector3 center, float radius, System.Func<Entry, bool> accept)
+        {
+            Dictionary<long, List<Entry>> grid = s_grids[(int)kind];
+            int x0 = Cell(center.x - radius), x1 = Cell(center.x + radius);
+            int z0 = Cell(center.z - radius), z1 = Cell(center.z + radius);
+            for (int x = x0; x <= x1; x++)
+            {
+                for (int z = z0; z <= z1; z++)
+                {
+                    if (!grid.TryGetValue(CellKey(x, z), out List<Entry> cell))
+                    {
+                        continue;
+                    }
+                    foreach (Entry e in cell)
+                    {
+                        if (e.Component != null && FlatSqr(e.Component.transform.position, center) <= radius * radius && accept(e))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
         public static bool FindClosest(Kind kind, Vector3 from, Vector3 home, float workRadius, ZDOID me,
             System.Func<Entry, bool> accept, out Entry found, out float distance)
         {

@@ -15,7 +15,7 @@ namespace NpcsAlive.Npc
         public const string VersionVar = "na_village_version";
 
         /// <summary>Bumped when the generator or layout changes, so an old village is not rebuilt with a new plan.</summary>
-        public const int PlanVersion = 1;
+        public const int PlanVersion = 2;
 
         public static VillageSettings Settings()
         {
@@ -39,8 +39,12 @@ namespace NpcsAlive.Npc
         {
             Vector2s zone = ZoneSystem.GetZone(anyPoint);
             Vector3 c = ZoneSystem.GetZonePos(zone);
-            int seed = FindMarker(c, out ZDO marker) ? marker.GetInt(SeedVar) : SeedFor(zone);
-            return VillageLayout.Plan(seed, c.x, c.z, (x, z) => WorldGenerator.instance.GetHeight(x, z), Settings());
+            bool found = FindMarker(c, out ZDO marker);
+            int seed = found ? marker.GetInt(SeedVar) : SeedFor(zone);
+            VillageSettings set = Settings();
+            // Version 1 villages were planned without levelling; they keep that plan.
+            set.Level = Config.LevelGround.Value && (!found || marker.GetInt(VersionVar, 1) >= 2);
+            return VillageLayout.Plan(seed, c.x, c.z, (x, z) => WorldGenerator.instance.GetHeight(x, z), set);
         }
 
         /// <summary>A seed from the zone and the world, so each village differs but stays the same on every start.</summary>
@@ -94,6 +98,17 @@ namespace NpcsAlive.Npc
             {
                 Jotunn.Logger.LogInfo($"[village] {b.Name}: {b.Style}, yaw {b.Yaw:0}");
                 var origin = new Vector3(b.X, b.Y, b.Z);
+                if (b.Level)
+                {
+                    Quaternion rot = Quaternion.Euler(0f, b.Yaw, 0f);
+                    foreach ((float x, float z) in VillageLayout.LevelPoints(b.W, b.D))
+                    {
+                        for (int pass = 0; pass < 3; pass++)
+                        {
+                            Terrain.Level(new Vector3(b.X, b.Y - 0.05f, b.Z) + rot * new Vector3(x, 0f, z));
+                        }
+                    }
+                }
                 total += VillageBuild.PlaceBuilding(b.Pieces, origin, b.Yaw, $"village {b.Name}", go =>
                 {
                     if (go.name.StartsWith("piece_workbench"))

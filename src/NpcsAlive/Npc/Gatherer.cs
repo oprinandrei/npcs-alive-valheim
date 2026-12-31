@@ -294,6 +294,8 @@ namespace NpcsAlive.Npc
                 Sense(WorldScan.Kind.Tree, Job.Fell, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
                 Sense(WorldScan.Kind.Log, Job.ChopLog, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
                 Sense(WorldScan.Kind.Rock, Job.Mine, pos, r, e => e.MinToolTier <= _pickaxeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
+                // Stumps are cut only where the village builds.
+                Sense(WorldScan.Kind.Stump, Job.Fell, pos, r, e => e.MinToolTier <= _axeTier && village.InPlot(e.Component.transform.position), _stockpile, true);
             }
 
             Job job = GathererBrain.Choose(_candidates, CarriedCount, Config.CarryCapacity.Value, this, Weights(), out Candidate best, out float score);
@@ -315,7 +317,7 @@ namespace NpcsAlive.Npc
                 default:
                     WorldScan.Entry e = _entries[best.Ref];
                     string why = Config.LogActions.Value
-                        ? $"{job} {e.Component.name} ({e.Resource}) at {best.Distance:0.0} m, score {score:0.00}{(best.Clearing ? ", clearing a building plot" : "")}{(Config.LogChoiceDetails.Value ? Alternatives(best) : "")}"
+                        ? $"{job} {e.Component.name} ({e.Resource}) at {best.Distance:0.0} m, score {score:0.00}{(best.Clearing ? ", clearing a building plot" : "")}{(best.Job != Job.Tidy && !best.Clearing && Need(best.Resource) >= Config.DemandBoost.Value ? ", for the builders" : "")}{(Config.LogChoiceDetails.Value ? Alternatives(best) : "")}"
                         : null;
                     Start(job, e, why);
                     break;
@@ -377,6 +379,33 @@ namespace NpcsAlive.Npc
             {
                 return 0.5f;
             }
+            // The village comes first: what the builders need for their next pieces and the chests lack.
+            if (VillageProgress.TryGet(_home, out VillageProgress village) && village.Soon.Count > 0)
+            {
+                bool anyShort = false;
+                foreach (KeyValuePair<string, int> kv in village.Soon)
+                {
+                    _carried.TryGetValue(kv.Key, out int held);
+                    if (Stockpile.Stock(_stockpile, kv.Key) + held < kv.Value)
+                    {
+                        if (kv.Key == resource)
+                        {
+                            return Config.DemandBoost.Value;
+                        }
+                        anyShort = true;
+                    }
+                }
+                if (anyShort)
+                {
+                    return OwnNeed(resource) * Config.DemandOthers.Value;
+                }
+            }
+            return OwnNeed(resource);
+        }
+
+        /// <summary>The stockpile's own need, from StockTargets.</summary>
+        private float OwnNeed(string resource)
+        {
             int stock = Stockpile.Stock(_stockpile, resource);
             int target = NpcManager.Instance.StockTarget(resource);
             if (target <= 0)

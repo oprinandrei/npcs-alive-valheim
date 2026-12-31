@@ -13,6 +13,10 @@ namespace NpcsAlive.Village
         public float Yaw;
         public List<PieceSpec> Pieces;
         public string Style;
+        /// <summary>Footprint in modules, for levelling.</summary>
+        public int W, D;
+        /// <summary>The ground under the footprint is to be levelled to just below the floor before building.</summary>
+        public bool Level;
     }
 
     /// <summary>A whole village: same seed and terrain, same plan.</summary>
@@ -67,6 +71,8 @@ namespace NpcsAlive.Village
         /// <summary>Largest height difference under a building's footprint, in metres.</summary>
         public float MaxHeightDifference = 2f;
         public float WaterLevel = 30f;
+        /// <summary>Level the ground under houses, storage, kitchen and workbench; the floor then needs no posts.</summary>
+        public bool Level = true;
     }
 
     /// <summary>
@@ -91,6 +97,7 @@ namespace NpcsAlive.Village
             var placed = new List<Placed>();
             float R = set.Radius;
 
+            s_level = set.Level;
             TryPlace(plan, placed, "workbench", 2, 2, 0f, 6f, cx, cz, height, set, rng,
                 g => BuildingGenerator.WorkbenchShelter(rng, g), "open 2x2");
             HouseStyle storage = BuildingGenerator.StorageStyle(rng);
@@ -183,14 +190,24 @@ namespace NpcsAlive.Village
             float cx, float cz, Height height, Func<BuildingGenerator.GroundBelow, List<PieceSpec>> make, string style)
         {
             float yaw = Face(x, z, cx, cz);
-            // The floor goes on the highest ground under the footprint; lower corners get posts.
-            float floor = HighestUnder(x, z, w, d, yaw, height) + 0.05f;
+            // Towers stand on posts. Other buildings: with levelling, the floor goes on the mean ground height and
+            // the ground under it (with a metre round it) is levelled to just below; without, on the highest
+            // ground with posts under the lower corners.
+            bool level = s_level && !name.StartsWith("tower");
+            float floor = (level ? MeanUnder(x, z, w, d, yaw, height) : HighestUnder(x, z, w, d, yaw, height)) + 0.05f;
+            float hw = w * BuildingGenerator.Module / 2f + 1f, hd = d * BuildingGenerator.Module / 2f + 1f;
             List<PieceSpec> pieces = make((lx, lz) =>
             {
                 Rotate(lx, lz, yaw, out float wx, out float wz);
-                return height(x + wx, z + wz) - floor;
+                float below = height(x + wx, z + wz) - floor;
+                if (level && Math.Abs(lx) <= hw && Math.Abs(lz) <= hd)
+                {
+                    // Vanilla levelling moves the ground at most 1 m: deeper hollows still get posts.
+                    return Math.Min(-0.05f, below + 1f);
+                }
+                return below;
             });
-            plan.Buildings.Add(new PlannedBuilding { Name = name, X = x, Y = floor, Z = z, Yaw = yaw, Pieces = pieces, Style = style });
+            plan.Buildings.Add(new PlannedBuilding { Name = name, X = x, Y = floor, Z = z, Yaw = yaw, Pieces = pieces, Style = style, W = w, D = d, Level = level });
             placed.Add(new Placed { X = x, Z = z, R = Footprint(w, d) });
         }
 
@@ -256,6 +273,40 @@ namespace NpcsAlive.Village
             Sample(x, z, w, d, yaw, height, ref min, ref max);
             ok = min > set.WaterLevel + 0.5f && max - min <= set.MaxHeightDifference;
             return max - min;
+        }
+
+        [ThreadStatic] private static bool s_level;
+
+        private static float MeanUnder(float x, float z, int w, int d, float yaw, Height height)
+        {
+            float hw = w * BuildingGenerator.Module / 2f, hd = d * BuildingGenerator.Module / 2f;
+            float sum = 0f;
+            int n = 0;
+            for (float lx = -hw; lx <= hw + 0.01f; lx += 2f)
+            {
+                for (float lz = -hd; lz <= hd + 0.01f; lz += 2f)
+                {
+                    Rotate(lx, lz, yaw, out float wx, out float wz);
+                    sum += height(x + wx, z + wz);
+                    n++;
+                }
+            }
+            return sum / n;
+        }
+
+        /// <summary>Points 2 m apart covering the footprint and a metre round it, in building coordinates.</summary>
+        public static List<(float x, float z)> LevelPoints(int w, int d)
+        {
+            var list = new List<(float, float)>();
+            float hw = w * BuildingGenerator.Module / 2f + 1f, hd = d * BuildingGenerator.Module / 2f + 1f;
+            for (float lx = -hw + 1f; lx <= hw - 0.99f; lx += 2f)
+            {
+                for (float lz = -hd + 1f; lz <= hd - 0.99f; lz += 2f)
+                {
+                    list.Add((lx, lz));
+                }
+            }
+            return list;
         }
 
         private static float HighestUnder(float x, float z, int w, int d, float yaw, Height height)
