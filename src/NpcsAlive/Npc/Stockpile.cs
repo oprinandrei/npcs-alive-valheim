@@ -35,16 +35,18 @@ namespace NpcsAlive.Npc
                     list.Add(c);
                 }
             }
-            // Once the village's storage house has chests, they belong to the stockpile too.
-            if (VillageProgress.TryGet(point, out VillageProgress v) && v.StorageCenter(out Vector3 storage)
-                && WorldScan.FlatSqr(storage, point) > 1f)
+            // Once the village's storage rooms have chests, they belong to the stockpile too.
+            if (VillageProgress.TryGet(point, out VillageProgress v))
             {
                 float sr = 6f * 6f;
-                foreach (Container c in WorldScan.Chests)
+                foreach (Vector3 storage in v.StorageCenters())
                 {
-                    if (c != null && WorldScan.FlatSqr(c.transform.position, storage) <= sr && WorldScan.FlatSqr(c.transform.position, point) > r)
+                    foreach (Container c in WorldScan.Chests)
                     {
-                        list.Add(c);
+                        if (c != null && WorldScan.FlatSqr(c.transform.position, storage) <= sr && !list.Contains(c))
+                        {
+                            list.Add(c);
+                        }
                     }
                 }
             }
@@ -125,7 +127,7 @@ namespace NpcsAlive.Npc
                     return true;
                 }
             }
-            return ChestsAt(point).Count < Config.MaxChests.Value && Config.AutoPlaceChest.Value;
+            return AutoPlace(point) && YardChests(point) < Config.MaxChests.Value;
         }
 
         /// <summary>How many of <paramref name="resource"/> the stockpile holds: in its chests and on the ground beside them.</summary>
@@ -197,9 +199,9 @@ namespace NpcsAlive.Npc
                         break;
                     }
                 }
-                while (left > 0 && Config.AutoPlaceChest.Value && chests.Count < Config.MaxChests.Value)
+                while (left > 0 && AutoPlace(point) && YardChests(point) < Config.MaxChests.Value)
                 {
-                    Container c = PlaceChest(point, chests.Count);
+                    Container c = PlaceChest(point);
                     if (c == null)
                     {
                         break;
@@ -216,6 +218,10 @@ namespace NpcsAlive.Npc
                 }
             }
             Invalidate(point);
+            if (dropped > 0)
+            {
+                MarkFull(point);
+            }
             return stored;
         }
 
@@ -240,9 +246,9 @@ namespace NpcsAlive.Npc
                         break;
                     }
                 }
-                if (!done && Config.AutoPlaceChest.Value && chests.Count < Config.MaxChests.Value)
+                if (!done && AutoPlace(point) && YardChests(point) < Config.MaxChests.Value)
                 {
-                    Container c = PlaceChest(point, chests.Count);
+                    Container c = PlaceChest(point);
                     if (c != null)
                     {
                         chests.Add(c);
@@ -258,6 +264,7 @@ namespace NpcsAlive.Npc
                 {
                     DropOnGround(point, item);
                     dropped++;
+                    MarkFull(point);
                 }
             }
             Invalidate(point);
@@ -346,24 +353,163 @@ namespace NpcsAlive.Npc
             return added;
         }
 
-        /// <summary>Places a vanilla chest on a small ring around the anchor point; the chest saves its own contents.</summary>
-        private static Container PlaceChest(Vector3 point, int index)
+        /// <summary>
+        /// The server places chests itself (AutoPlaceChest) only in a village without a crafter; with one, the
+        /// crafter makes them (see <see cref="ChestJob"/>).
+        /// </summary>
+        public static bool AutoPlace(Vector3 point) => Config.AutoPlaceChest.Value && !NpcManager.Instance.HasRole(point, Crafter.RoleName);
+
+        /// <summary>Places a vanilla chest at a free spot of the stockpile yard; the chest saves its own contents.</summary>
+        private static Container PlaceChest(Vector3 point)
         {
+            if (!FreeChestSpot(point, out Vector3 p, out Quaternion rot))
+            {
+                return null;
+            }
             GameObject prefab = ZNetScene.instance.GetPrefab(Config.ChestPrefab.Value);
             if (prefab == null || prefab.GetComponent<Container>() == null)
             {
                 Jotunn.Logger.LogError($"[stockpile] chest prefab '{Config.ChestPrefab.Value}' not found or not a container");
                 return null;
             }
-            float angle = index * 90f;
-            Vector3 p = point + Quaternion.Euler(0f, angle, 0f) * (Vector3.forward * 2f);
-            p.y = ZoneSystem.instance.GetGroundHeight(p);
-            // Facing the anchor point.
-            GameObject go = Object.Instantiate(prefab, p, Quaternion.Euler(0f, angle + 180f, 0f));
+            GameObject go = Object.Instantiate(prefab, p, rot);
             Container c = go.GetComponent<Container>();
             WorldScan.AddChest(c);
-            Jotunn.Logger.LogInfo($"[stockpile] placed {Config.ChestPrefab.Value} #{index + 1} at {Simulation.Anchors.Fmt(p)}");
+            Jotunn.Logger.LogInfo($"[stockpile] placed {Config.ChestPrefab.Value} at {Simulation.Anchors.Fmt(p)}");
             return c;
+        }
+
+        /// <summary>Chests in the stockpile yard (within StockpileRadius of the anchor point), not in storage rooms.</summary>
+        public static int YardChests(Vector3 point)
+        {
+            int n = 0;
+            float r = Config.StockpileRadius.Value * Config.StockpileRadius.Value;
+            foreach (Container c in WorldScan.Chests)
+            {
+                if (c != null && WorldScan.FlatSqr(c.transform.position, point) <= r)
+                {
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        private static readonly Dictionary<Vector3, float> s_fullAt = new Dictionary<Vector3, float>();
+        private static readonly Dictionary<Vector3, float> s_storageAskedAt = new Dictionary<Vector3, float>();
+
+        /// <summary>Spots a crafter is on its way to build a chest at, so two do not pick the same one.</summary>
+        public static readonly List<Vector3> ClaimedSpots = new List<Vector3>();
+
+        private static void MarkFull(Vector3 point)
+        {
+            s_fullAt[point] = Time.time;
+            CheckSpace(point);
+        }
+
+        /// <summary>
+        /// The chests had no room in the last 2 minutes (something went on the ground), or every usable chest has
+        /// fewer than 2 empty slots.
+        /// </summary>
+        public static bool IsFull(Vector3 point)
+        {
+            if (s_fullAt.TryGetValue(point, out float at) && Time.time - at < 120f)
+            {
+                return true;
+            }
+            int usable = 0;
+            foreach (Container c in ChestsAt(point))
+            {
+                if (IsUsable(c))
+                {
+                    usable++;
+                    if (c.GetInventory().GetEmptySlots() >= 2)
+                    {
+                        return false;
+                    }
+                }
+            }
+            return usable > 0;
+        }
+
+        /// <summary>
+        /// A free spot for one more chest in the stockpile yard, facing the anchor point: on rings 2, 3.2 and 4.4 m
+        /// out, on level ground, clear of pieces, chests, trees and rocks, of the village's plots and roads, and of
+        /// spots a crafter has claimed. None once the yard has MaxChests.
+        /// </summary>
+        public static bool FreeChestSpot(Vector3 point, out Vector3 spot, out Quaternion rot)
+        {
+            spot = point;
+            rot = Quaternion.identity;
+            float yard = Config.StockpileRadius.Value + 1f;
+            if (YardChests(point) + ClaimedSpots.FindAll(c => WorldScan.FlatSqr(c, point) < yard * yard).Count >= Config.MaxChests.Value)
+            {
+                return false;
+            }
+            VillageProgress.TryGet(point, out VillageProgress v);
+            int mask = LayerMask.GetMask("piece", "piece_nonsolid", "static_solid", "Default_small", "item");
+            float max = Config.StockpileRadius.Value - 0.6f;
+            for (float ring = 2f; ring <= max; ring += 1.2f)
+            {
+                int steps = Mathf.Max(6, Mathf.FloorToInt(2f * Mathf.PI * ring / 1.6f));
+                for (int i = 0; i < steps; i++)
+                {
+                    float angle = i * 360f / steps;
+                    Vector3 p = point + Quaternion.Euler(0f, angle, 0f) * (Vector3.forward * ring);
+                    p.y = ZoneSystem.instance.GetGroundHeight(p);
+                    if (ClaimedSpots.Exists(c => WorldScan.FlatSqr(c, p) < 1.5f * 1.5f) || (v != null && v.InTheWay(p, 0.5f)))
+                    {
+                        continue;
+                    }
+                    // Level: the corners of a chest within 0.4 m of each other.
+                    float lo = float.MaxValue, hi = float.MinValue;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        Vector3 q = p + Quaternion.Euler(0f, k * 90f + 45f, 0f) * (Vector3.forward * 0.8f);
+                        float h = ZoneSystem.instance.GetGroundHeight(q);
+                        lo = Mathf.Min(lo, h);
+                        hi = Mathf.Max(hi, h);
+                    }
+                    if (hi - lo > 0.4f)
+                    {
+                        continue;
+                    }
+                    Quaternion r = Quaternion.Euler(0f, angle + 180f, 0f);
+                    if (Physics.CheckBox(p + Vector3.up * 0.6f, new Vector3(0.75f, 0.5f, 0.6f), r, mask))
+                    {
+                        continue;
+                    }
+                    spot = p;
+                    rot = r;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// With the chests full and no spot for another, plans one more storage room for the builders, once the
+        /// planned ones are all built and at most every 2 minutes.
+        /// </summary>
+        public static void CheckSpace(Vector3 point)
+        {
+            if (!Config.AddStorageRooms.Value || !IsFull(point) || FreeChestSpot(point, out _, out _))
+            {
+                return;
+            }
+            if (s_storageAskedAt.TryGetValue(point, out float at) && Time.time - at < 120f)
+            {
+                return;
+            }
+            if (!VillageProgress.TryGet(point, out VillageProgress v) || v.StorageUnbuilt())
+            {
+                return;
+            }
+            s_storageAskedAt[point] = Time.time;
+            if (VillageSite.AddStorage(point))
+            {
+                NpcManager.Instance.StorageRoomsAsked++;
+                Jotunn.Logger.LogInfo($"[stockpile] chests full at {Simulation.Anchors.Fmt(point)} and no room for another: the builders get one more storage room to build");
+            }
         }
 
         public static void DropOnGround(Vector3 point, ItemDrop.ItemData item)

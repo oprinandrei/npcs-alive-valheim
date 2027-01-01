@@ -608,6 +608,12 @@ namespace NpcsAlive.Npc
                 }
                 // Once at work, being pushed about by others or an enemy does not start the walk again.
                 _body.Stop();
+                if (_plan.NeedsStation)
+                {
+                    // The station's own crafting sound and effect, as for a player.
+                    Transform st = _plan.Station.transform;
+                    _plan.Station.m_craftItemEffects.Create(st.position, st.rotation);
+                }
             }
             _body.Face(dest);
             _body.SetCraftingAnimation(_plan.NeedsStation ? _plan.Station.m_useAnimation : 0);

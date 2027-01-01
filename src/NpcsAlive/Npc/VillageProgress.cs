@@ -200,6 +200,15 @@ namespace NpcsAlive.Npc
         /// <summary>World centre of the storage building once its first chest stands, for the stockpile.</summary>
         public bool StorageCenter(out Vector3 center)
         {
+            List<Vector3> all = StorageCenters();
+            center = all.Count > 0 ? all[0] : Vector3.zero;
+            return all.Count > 0;
+        }
+
+        /// <summary>Centres of the storage rooms with at least one chest built: their chests are the stockpile's too.</summary>
+        public List<Vector3> StorageCenters()
+        {
+            var list = new List<Vector3>();
             for (int b = 0; b < Plan.Buildings.Count; b++)
             {
                 if (!Plan.Buildings[b].Name.StartsWith("storage"))
@@ -211,12 +220,49 @@ namespace NpcsAlive.Npc
                     if (Items[i].Building == b && Items[i].Spec.Prefab == "piece_chest_wood" && _built[i])
                     {
                         PlannedBuilding pb = Plan.Buildings[b];
-                        center = new Vector3(pb.X, pb.Y, pb.Z);
-                        return true;
+                        list.Add(new Vector3(pb.X, pb.Y, pb.Z));
+                        break;
                     }
                 }
             }
-            center = Vector3.zero;
+            return list;
+        }
+
+        /// <summary>Whether a planned storage room is still to be built (or finished).</summary>
+        public bool StorageUnbuilt()
+        {
+            for (int b = 0; b < Plan.Buildings.Count; b++)
+            {
+                if (Plan.Buildings[b].Name.StartsWith("storage") && !BuildingDone(b) && !Retired(b))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Whether <paramref name="p"/> is on a planned building's plot or a road, where a chest would be in the way.</summary>
+        public bool InTheWay(Vector3 p, float margin)
+        {
+            foreach (PlannedBuilding pb in Plan.Buildings)
+            {
+                if (pb.W <= 0 || pb.Name == "defences" || pb.Name.StartsWith("palisade"))
+                {
+                    continue;
+                }
+                float r = Mathf.Max(pb.W, pb.D) * BuildingGenerator.Module * 0.5f * 1.2f + margin;
+                if (WorldScan.FlatSqr(p, new Vector3(pb.X, 0f, pb.Z)) < r * r)
+                {
+                    return true;
+                }
+            }
+            foreach (RoadPoint rp in Plan.Roads)
+            {
+                if (WorldScan.FlatSqr(p, new Vector3(rp.X, 0f, rp.Z)) < (1.5f + margin) * (1.5f + margin))
+                {
+                    return true;
+                }
+            }
             return false;
         }
 
@@ -235,12 +281,12 @@ namespace NpcsAlive.Npc
                 // already planned (and built) stay where they are, unless the palisade had to grow.
                 v._nextPopulationCheck = Time.time + 10f;
                 int pop = VillageSite.Population(c);
-                if (pop > v.Plan.Population)
+                if (pop > v.Plan.Population || VillageSite.ExtraStorage(c) > v.Plan.ExtraStorage)
                 {
                     var grown = new VillageProgress(c);
                     s_villages[c] = grown;
                     VillageSite.SavePopulation(c, pop);
-                    Jotunn.Logger.LogInfo($"[village] population {v.Plan.Population} -> {pop}, planned again: {VillageSite.Summary(grown.Plan)}");
+                    Jotunn.Logger.LogInfo($"[village] population {v.Plan.Population} -> {pop}, extra storage rooms {v.Plan.ExtraStorage} -> {grown.Plan.ExtraStorage}, planned again: {VillageSite.Summary(grown.Plan)}");
                     v = grown;
                 }
             }

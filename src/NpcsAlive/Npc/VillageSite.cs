@@ -15,6 +15,8 @@ namespace NpcsAlive.Npc
         public const string VersionVar = "na_village_version";
         /// <summary>Largest population the village was planned for; it never plans smaller, so nothing gets torn down.</summary>
         public const string PopulationVar = "na_village_pop";
+        /// <summary>Storage rooms added because the chests were full; on the workbench.</summary>
+        public const string ExtraStorageVar = "na_village_storage";
 
         /// <summary>Bumped when the generator or layout changes, so an old village is not rebuilt with a new plan.</summary>
         public const int PlanVersion = 3;
@@ -49,6 +51,7 @@ namespace NpcsAlive.Npc
             int seed = found ? marker.GetInt(SeedVar) : SeedFor(zone);
             VillageSettings set = Settings();
             set.Population = Population(c, found ? marker : null);
+            set.ExtraStorage = found ? marker.GetInt(ExtraStorageVar) : 0;
             // Version 1 villages were planned without levelling; they keep that plan.
             set.Level = Config.LevelGround.Value && (!found || marker.GetInt(VersionVar, 1) >= 2);
             return VillageLayout.Plan(seed, c.x, c.z, (x, z) => WorldGenerator.instance.GetHeight(x, z), set);
@@ -86,6 +89,24 @@ namespace NpcsAlive.Npc
                 }
                 marker.Set(PopulationVar, population);
             }
+        }
+
+        /// <summary>Storage rooms the village asked for on top of its population's; 0 before the workbench stands.</summary>
+        public static int ExtraStorage(Vector3 center) => FindMarker(center, out ZDO marker) ? marker.GetInt(ExtraStorageVar) : 0;
+
+        /// <summary>Plans one more storage room, saved on the workbench; false while there is no workbench.</summary>
+        public static bool AddStorage(Vector3 center)
+        {
+            if (!FindMarker(center, out ZDO marker))
+            {
+                return false;
+            }
+            if (!marker.IsOwner())
+            {
+                marker.SetOwner(ZDOMan.GetSessionID());
+            }
+            marker.Set(ExtraStorageVar, marker.GetInt(ExtraStorageVar) + 1);
+            return true;
         }
 
         /// <summary>A seed from the zone and the world, so each village differs but stays the same on every start.</summary>

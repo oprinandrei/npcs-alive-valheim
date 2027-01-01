@@ -19,6 +19,7 @@ namespace NpcsAlive.Npc
         /// <summary>Exactly one of the two runs the body.</summary>
         private Gatherer _gatherer;
         private Builder _bench;
+        private ChestJob _chestJob;
         private bool _wantBench;
         /// <summary>The first check waits until the pieces around a just loaded NPC have loaded too.</summary>
         private float _checkTimer = 10f;
@@ -37,8 +38,8 @@ namespace NpcsAlive.Npc
         public ZDOID Id { get; }
         public string Name { get; }
         public string Role => RoleName;
-        public string JobText => _bench != null ? "Bench " + _bench.JobText : _gatherer.JobText;
-        public int CarriedCount => _bench != null ? _bench.CarriedCount : _gatherer.CarriedCount;
+        public string JobText => _bench != null ? "Bench " + _bench.JobText : _chestJob != null ? _chestJob.JobText : _gatherer.JobText;
+        public int CarriedCount => _bench != null ? _bench.CarriedCount : _chestJob != null ? 0 : _gatherer.CarriedCount;
 
         public void FixedTick(float dt)
         {
@@ -63,6 +64,33 @@ namespace NpcsAlive.Npc
                 _bench = new Builder(_body, BenchBuilding);
                 Jotunn.Logger.LogInfo($"[npc {Id} {Name} crafter] no usable workbench in the village; building the planned one");
             }
+            if (_chestJob == null && _bench == null && _gatherer != null && _checkTimer == CheckSeconds && _gatherer.HandsFree())
+            {
+                // The chests are full: one more chest, or, with no spot left for one, a storage room for the builders.
+                ChestJob job = ChestJob.Find(_body, _stockpile);
+                if (job != null)
+                {
+                    _gatherer.Release();
+                    _gatherer = null;
+                    _chestJob = job;
+                    Jotunn.Logger.LogInfo($"[npc {Id} {Name} crafter] the chests are full; {job.Describe()}");
+                }
+                else
+                {
+                    Stockpile.CheckSpace(_stockpile);
+                }
+            }
+            if (_chestJob != null)
+            {
+                if (_chestJob.Tick(dt) != ChestJob.Result.Running)
+                {
+                    Jotunn.Logger.LogInfo($"[npc {Id} {Name} crafter] {_chestJob.Outcome}");
+                    _chestJob = null;
+                    // Leftovers are on the ZDO: the gatherer delivers them.
+                    _gatherer = new Gatherer(_body, true);
+                }
+                return;
+            }
             if (_bench != null)
             {
                 _bench.FixedTick(dt);
@@ -76,6 +104,7 @@ namespace NpcsAlive.Npc
         public void Release()
         {
             _bench?.Release();
+            _chestJob?.Release();
             _gatherer?.Release();
         }
     }

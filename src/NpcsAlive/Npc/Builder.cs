@@ -267,7 +267,7 @@ namespace NpcsAlive.Npc
                 else
                 {
                     NpcManager.Instance.StuckCount++;
-                    Log($"stuck on {_job}; choosing again");
+                    Log($"stuck on {_job} at {Simulation.Anchors.Fmt(_body.Position)}{Interactables.Where(_body.Position)}; choosing again");
                 }
                 End();
             }

@@ -40,6 +40,11 @@ namespace NpcsAlive.Npc
         public long GroundLevelled;
         public long RoadSteps;
         public long PiecesRemoved;
+        public long DoorsOpened;
+        public long DoorSqueezes;
+        public long ChestsMade;
+        public long StorageRoomsAsked;
+        public long ChoresDone;
         public long Deaths;
         public long ItemsPicked;
         public long ItemsDelivered;
@@ -106,6 +111,19 @@ namespace NpcsAlive.Npc
                 case Crafter.RoleName: v = new Crafter(body); break;
                 default: v = new Gatherer(body); break;
             }
+            // Villagers walk through one another: a crowd at a chest or in a doorway cannot wedge them.
+            Collider mine = ai.m_character != null ? ai.m_character.m_collider : null;
+            if (mine != null)
+            {
+                foreach (MonsterAI other in _npcs.Keys)
+                {
+                    Collider theirs = other != null && other.m_character != null ? other.m_character.m_collider : null;
+                    if (theirs != null)
+                    {
+                        Physics.IgnoreCollision(mine, theirs, true);
+                    }
+                }
+            }
             _npcs.Add(ai, v);
             Jotunn.Logger.LogInfo($"[npc {v.Id} {v.Name}] {v.Role} active at {Anchors.Fmt(ai.transform.position)}; npcs={_npcs.Count}");
             return v;
@@ -128,10 +146,34 @@ namespace NpcsAlive.Npc
 
         public bool HasRole(Vector3 stockpile, string role) => Villagers(stockpile).Exists(v => v.Role == role);
 
+        private readonly Dictionary<INpcRole, NpcRoutine> _routines = new Dictionary<INpcRole, NpcRoutine>();
+
+        public string RoutineText(INpcRole v) => _routines.TryGetValue(v, out NpcRoutine r) ? r.Text : null;
+
+        private void ReleaseRoutine(INpcRole v)
+        {
+            if (_routines.TryGetValue(v, out NpcRoutine r))
+            {
+                r.Release();
+                _routines.Remove(v);
+            }
+        }
+
         public void TimedTick(INpcRole v, float dt)
         {
             _sw.Start();
-            v.FixedTick(dt);
+            // na_speed: NPC work and movement only.
+            NpcWork.ApplySpeed(v.Body.Character);
+            float wdt = dt * NpcWork.Multiplier;
+            if (!_routines.TryGetValue(v, out NpcRoutine routine))
+            {
+                _routines[v] = routine = new NpcRoutine(v);
+            }
+            // Sleeping at night or sitting while idle pauses the role's work.
+            if (!routine.Tick(wdt))
+            {
+                v.FixedTick(wdt);
+            }
             _sw.Stop();
         }
 
@@ -251,10 +293,7 @@ namespace NpcsAlive.Npc
                     Jotunn.Logger.LogError($"[npc] body prefab '{Config.BodyPrefab.Value}' not found");
                     continue;
                 }
-                if (ZoneSystem.instance.GetSolidHeight(pos, out float h))
-                {
-                    pos.y = h;
-                }
+                pos.y = StandHeight(pos);
                 GameObject go;
                 NpcLook.Spawning = true;
                 try
@@ -307,6 +346,16 @@ namespace NpcsAlive.Npc
             return zdos.Count;
         }
 
+        /// <summary>
+        /// Where a new or moved NPC stands: on a floor at ground level, but on the ground under a roof, such as the
+        /// workbench shelter at the village centre, never on top of it.
+        /// </summary>
+        private static float StandHeight(Vector3 pos)
+        {
+            float ground = ZoneSystem.instance.GetGroundHeight(pos);
+            return ZoneSystem.instance.GetSolidHeight(pos, out float solid) && solid > ground && solid - ground < 1f ? solid : ground;
+        }
+
         private static Vector3 HomeOf(ZDO zdo) => zdo.GetVec3(NpcVars.Home, zdo.GetPosition());
 
         private void ProcessPendingMoves()
@@ -348,10 +397,7 @@ namespace NpcsAlive.Npc
         /// </summary>
         private void Relocate(ZDO zdo, Vector3 pos)
         {
-            if (ZoneSystem.instance.GetSolidHeight(pos, out float h))
-            {
-                pos.y = h;
-            }
+            pos.y = StandHeight(pos);
             ZNetView view = ZNetScene.instance.FindInstance(zdo);
             if (view != null)
             {
@@ -359,6 +405,7 @@ namespace NpcsAlive.Npc
                 if (ai != null && _npcs.TryGetValue(ai, out INpcRole v))
                 {
                     v.Release();
+                    ReleaseRoutine(v);
                     _npcs.Remove(ai);
                 }
                 view.ResetZDO();
@@ -381,8 +428,8 @@ namespace NpcsAlive.Npc
         }
 
         /// <summary>
-        /// Gives an NPC a unique Norwegian name if it has none (new, or saved before names existed). The name is
-        /// also the vanilla hover name, so every player sees it above the NPC, even without the mod.
+        /// Gives an NPC a unique Norwegian name if it has none (new, or saved before names existed). The name, with
+        /// the role, is also the vanilla hover name, so every player sees it above the NPC, even without the mod.
         /// </summary>
         private void EnsureName(ZDO zdo)
         {
@@ -393,10 +440,33 @@ namespace NpcsAlive.Npc
                 zdo.Set(NpcVars.Name, name);
             }
             _names.Add(name);
-            if (zdo.GetString(ZDOVars.s_overrideHoverName, "") != name)
+            string hover = HoverName(zdo);
+            if (zdo.GetString(ZDOVars.s_overrideHoverName, "") != hover)
             {
-                zdo.Set(ZDOVars.s_overrideHoverName, name);
+                zdo.Set(ZDOVars.s_overrideHoverName, hover);
             }
+        }
+
+        /// <summary>The name with the role, as players see it when hovering the NPC: "Ingrid Haugen (Builder)".</summary>
+        public static string HoverName(ZDO zdo)
+        {
+            string name = zdo.GetString(NpcVars.Name, "");
+            string role = RoleTitle(zdo.GetString(NpcVars.Role, Gatherer.RoleName));
+            return name.Length > 0 ? $"{name} ({role})" : role;
+        }
+
+        public static string RoleTitle(string role) => role.Length > 0 ? char.ToUpperInvariant(role[0]) + role.Substring(1) : role;
+
+        /// <summary>What a loaded NPC is doing, as in na_stats; null when it is not loaded on the server.</summary>
+        public string JobOf(ZDO zdo)
+        {
+            ZNetView view = ZNetScene.instance.FindInstance(zdo);
+            MonsterAI ai = view != null ? view.GetComponent<MonsterAI>() : null;
+            if (ai == null || !_npcs.TryGetValue(ai, out INpcRole v))
+            {
+                return null;
+            }
+            return RoutineText(v) ?? v.JobText;
         }
 
         public int CountAll() => FindNpcZdos().Count;
@@ -417,21 +487,81 @@ namespace NpcsAlive.Npc
                     break;
                 }
                 n++;
-                _names.Remove(zdo.GetString(NpcVars.Name, ""));
-                WorldScan.ReleaseAll(zdo.m_uid);
-                zdo.SetOwner(ZDOMan.GetSessionID());
-                ZNetView view = ZNetScene.instance.FindInstance(zdo);
-                if (view != null)
-                {
-                    ZNetScene.instance.Destroy(view.gameObject);
-                }
-                else
-                {
-                    ZDOMan.instance.DestroyZDO(zdo);
-                }
+                DestroyNpc(zdo);
             }
             // Destroyed bodies drop out of the active list on the next prune.
             return n;
+        }
+
+        private void DestroyNpc(ZDO zdo)
+        {
+            _names.Remove(zdo.GetString(NpcVars.Name, ""));
+            WorldScan.ReleaseAll(zdo.m_uid);
+            zdo.SetOwner(ZDOMan.GetSessionID());
+            ZNetView view = ZNetScene.instance.FindInstance(zdo);
+            if (view != null)
+            {
+                ZNetScene.instance.Destroy(view.gameObject);
+            }
+            else
+            {
+                ZDOMan.instance.DestroyZDO(zdo);
+            }
+        }
+
+        /// <summary>
+        /// Deletes every NPC that lives at the anchor of <paramref name="pos"/>'s zone, loaded or not, and spawns
+        /// the same number of each role fresh at the anchor point. Returns the roles and counts, or null when the
+        /// zone is no anchor.
+        /// </summary>
+        public Dictionary<string, int> ResetAnchor(Vector3 pos, long requester)
+        {
+            Vector2s zone = ZoneSystem.GetZone(pos);
+            int index = Anchors.Nearest(pos);
+            if (index < 0 || ZoneSystem.GetZone(Anchors.Points[index]) != zone)
+            {
+                return null;
+            }
+            Vector3 anchor = Anchors.Points[index];
+            var roles = new Dictionary<string, int>();
+            void Count(string role) => roles[role] = roles.TryGetValue(role, out int c) ? c + 1 : 1;
+            foreach (ZDO zdo in FindNpcZdos().FindAll(z => ZoneSystem.GetZone(HomeOf(z)) == zone))
+            {
+                Count(zdo.GetString(NpcVars.Role, Gatherer.RoleName));
+                DestroyNpc(zdo);
+            }
+            // NPCs still on their way here are replaced too; those moving away keep going.
+            foreach (var s in _pendingSpawns.FindAll(s => ZoneSystem.GetZone(s.pos) == zone))
+            {
+                Count(s.role);
+            }
+            _pendingSpawns.RemoveAll(s => ZoneSystem.GetZone(s.pos) == zone);
+            foreach (var m in _pendingMoves.FindAll(m => ZoneSystem.GetZone(m.pos) == zone))
+            {
+                ZDO zdo = ZDOMan.instance.GetZDO(m.id);
+                if (zdo != null)
+                {
+                    Count(zdo.GetString(NpcVars.Role, Gatherer.RoleName));
+                    DestroyNpc(zdo);
+                }
+            }
+            _pendingMoves.RemoveAll(m => ZoneSystem.GetZone(m.pos) == zone);
+            foreach (KeyValuePair<string, int> r in roles)
+            {
+                RequestSpawn(anchor, r.Value, requester, r.Key);
+            }
+            Jotunn.Logger.LogInfo($"[npc] reset anchor {Anchors.Fmt(anchor)}: {RolesText(roles)}");
+            return roles;
+        }
+
+        public static string RolesText(Dictionary<string, int> roles)
+        {
+            var parts = new List<string>();
+            foreach (KeyValuePair<string, int> r in roles)
+            {
+                parts.Add($"{r.Value} {r.Key}{(r.Value == 1 ? "" : "s")}");
+            }
+            return parts.Count == 0 ? "none" : string.Join(", ", parts);
         }
 
         /// <summary>Destroys every test NPC, loaded or not, and all anchors.</summary>
@@ -480,6 +610,7 @@ namespace NpcsAlive.Npc
                 if (_npcs.TryGetValue(ai, out INpcRole g))
                 {
                     g.Release();
+                    ReleaseRoutine(g);
                 }
                 _npcs.Remove(ai);
             }
@@ -504,12 +635,30 @@ namespace NpcsAlive.Npc
                 }
             }
             var sb = new StringBuilder();
-            sb.Append($"npcs={_npcs.Count} saved={CountAll()} anchors={Anchors.Points.Count} ");
+            sb.Append($"work=x{NpcWork.Multiplier:0.##} npcs={_npcs.Count} saved={CountAll()} anchors={Anchors.Points.Count} ");
             sb.Append($"npcUpdateMs med={Percentile(_npcMsPerFrame, 0.5):0.000} p99={Percentile(_npcMsPerFrame, 0.99):0.000} ");
             sb.Append($"frameMs med={Percentile(_frameMs, 0.5):0.0} p99={Percentile(_frameMs, 0.99):0.0} frames={_frameMs.Count} ");
             sb.Append($"heapMB={System.GC.GetTotalMemory(false) / 1048576.0:0} rssMB={Process.GetCurrentProcess().WorkingSet64 / 1048576.0:0} ");
-            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={WorldScan.Count(WorldScan.Kind.Tree)} logs={WorldScan.Count(WorldScan.Kind.Log)} rocks={WorldScan.Count(WorldScan.Kind.Rock)} pickables={WorldScan.Count(WorldScan.Kind.Pickable)} items={WorldScan.Count(WorldScan.Kind.Item)} chests={WorldScan.Chests.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} mined={RocksMined} taken={PickablesTaken} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} inChests={ItemsInChests} chestsPlaced={ChestsPlaced} lootChests={WorldScan.Count(WorldScan.Kind.LootChest)} looted={ChestsLooted} gearTaken={GearTaken} crafted={GearCrafted} upgraded={GearUpgraded} madeForVillage={MadeForVillage} jobs={JobCounts()} stuck={StuckCount} builders={CountRole(Builder.RoleName)} crafters={CountRole(Crafter.RoleName)} piecesBuilt={PiecesBuilt} piecesFailed={PiecesFailed} materialsWaiting={MaterialsWaiting} repairs={Repairs} levelled={GroundLevelled} roads={RoadSteps} piecesRemoved={PiecesRemoved} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
+            sb.Append($"instances={ZNetScene.instance.m_instances.Count} trees={WorldScan.Count(WorldScan.Kind.Tree)} logs={WorldScan.Count(WorldScan.Kind.Log)} rocks={WorldScan.Count(WorldScan.Kind.Rock)} pickables={WorldScan.Count(WorldScan.Kind.Pickable)} items={WorldScan.Count(WorldScan.Kind.Item)} chests={WorldScan.Chests.Count} hits={Hits} felled={TreesFelled} logsCut={LogsCut} mined={RocksMined} taken={PickablesTaken} picked={ItemsPicked} carried={carried} delivered={ItemsDelivered} inChests={ItemsInChests} chestsPlaced={ChestsPlaced} chestsMade={ChestsMade} storageAsked={StorageRoomsAsked} lootChests={WorldScan.Count(WorldScan.Kind.LootChest)} looted={ChestsLooted} gearTaken={GearTaken} crafted={GearCrafted} upgraded={GearUpgraded} madeForVillage={MadeForVillage} jobs={JobCounts()} stuck={StuckCount} builders={CountRole(Builder.RoleName)} crafters={CountRole(Crafter.RoleName)} piecesBuilt={PiecesBuilt} piecesFailed={PiecesFailed} materialsWaiting={MaterialsWaiting} repairs={Repairs} levelled={GroundLevelled} roads={RoadSteps} piecesRemoved={PiecesRemoved} doorsOpened={DoorsOpened} doorSqueezes={DoorSqueezes} hops={CreatureBody.Hops} elevated={Elevated()} chores={ChoresDone} sleeping={NpcRoutine.SleepingCount} sitting={NpcRoutine.SittingCount} deaths={Deaths} impactsIgnored={ImpactsIgnored} pathFails={CreatureBody.PathFailures} notServerOwned={notServerOwned}");
             return sb.ToString();
+        }
+
+        /// <summary>Loaded NPCs standing over 1.5 m above the ground outside a building, as on a roof.</summary>
+        private int Elevated()
+        {
+            int n = 0;
+            foreach (INpcRole g in _npcs.Values)
+            {
+                if (g.Body.IsValid)
+                {
+                    Vector3 p = g.Body.Position;
+                    if (p.y - ZoneSystem.instance.GetGroundHeight(p) > 1.5f && !Interactables.Indoors(p))
+                    {
+                        n++;
+                    }
+                }
+            }
+            return n;
         }
 
         private int CountRole(string role)
@@ -531,7 +680,7 @@ namespace NpcsAlive.Npc
             var counts = new SortedDictionary<string, int>();
             foreach (INpcRole g in _npcs.Values)
             {
-                string k = (g is Builder ? "B" : g is Crafter ? "C" : "") + g.JobText.Split(' ')[0];
+                string k = (g is Builder ? "B" : g is Crafter ? "C" : "") + (RoutineText(g) ?? g.JobText.Split(' ')[0]);
                 counts.TryGetValue(k, out int n);
                 counts[k] = n + 1;
             }

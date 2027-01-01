@@ -17,6 +17,8 @@ namespace NpcsAlive.Npc
         public const string Carried = "na_carried";
         /// <summary>The clothes it wears, as "ArmorTunic3,ArmorRagsLegs"; also marks that its look was chosen.</summary>
         public const string Clothes = "na_clothes";
+        /// <summary>The bed it sleeps in (the bed's ZDOID).</summary>
+        public const string Bed = "na_bed";
     }
 
     /// <summary>
@@ -50,6 +52,8 @@ namespace NpcsAlive.Npc
         /// <summary>Works for a <see cref="Crafter"/>: makes gear for the village, not only its own.</summary>
         private readonly bool _crafter;
         private GearTask _gearTask;
+        private ChoreTask _choreTask;
+        private float _nextChoreCheck;
         /// <summary>Seconds spent close to the chest without getting right up to it.</summary>
         private float _nearChest;
         private float _nextGearCheck;
@@ -89,7 +93,7 @@ namespace NpcsAlive.Npc
         /// <summary>Whether it can stop here; if not, it takes what it carries to the stockpile first.</summary>
         public bool HandsFree()
         {
-            if (_job == Job.Gear)
+            if (_job == Job.Gear || _job == Job.Chore)
             {
                 return false;
             }
@@ -216,6 +220,21 @@ namespace NpcsAlive.Npc
                         _decisionTimer = 0f;
                     }
                     break;
+                case Job.Chore:
+                    ChoreTask.Result chore = _choreTask.Tick(dt);
+                    if (chore != ChoreTask.Result.Running)
+                    {
+                        Log(_choreTask.Outcome);
+                        _nextChoreCheck = chore == ChoreTask.Result.Done ? 0f : Time.time + Config.ChoreCheckSeconds.Value;
+                        EndJob();
+                        if (CarriedCount > 0)
+                        {
+                            // Fuel or food left over goes back to the chests.
+                            Start(Job.Deliver, default, null);
+                        }
+                        _decisionTimer = 0f;
+                    }
+                    break;
                 case Job.Wander:
                     if (_body.MoveTo(dt, _wander, 0.75f))
                     {
@@ -278,7 +297,7 @@ namespace NpcsAlive.Npc
                 _jobSince = Time.time;
                 Log($"slow delivery, {Mathf.Sqrt(WorldScan.FlatSqr(_body.Position, _stockpile)):0} m from the stockpile; still going");
             }
-            else if (_job != Job.None && _job != Job.Wander && _job != Job.Deliver && _job != Job.Gear && Time.time - _jobSince > _timeout
+            else if (_job != Job.None && _job != Job.Wander && _job != Job.Deliver && _job != Job.Gear && _job != Job.Chore && Time.time - _jobSince > _timeout
                 && !(working && _hits > 0))
             {
                 // An item it cannot walk right up to (inside a building, behind a wall) but is close to: reach for it.
@@ -301,7 +320,7 @@ namespace NpcsAlive.Npc
                 {
                     _skipUntil[_target.Component.GetInstanceID()] = Time.time + Config.TargetRetrySeconds.Value;
                 }
-                Log($"stuck on {_job} {(_target.Component != null ? _target.Component.name : "")}; choosing again");
+                Log($"stuck on {_job} {(_target.Component != null ? _target.Component.name : "")}{(_target.Component != null ? $" at {Simulation.Anchors.Fmt(_target.Component.transform.position)}" : "")}, from {Simulation.Anchors.Fmt(_body.Position)}{Interactables.Where(_body.Position)}; choosing again");
                 EndJob();
             }
 
@@ -325,7 +344,7 @@ namespace NpcsAlive.Npc
         /// <summary>Senses the closest target of each kind and lets the brain score them.</summary>
         private void Choose()
         {
-            if (TryImproveGear())
+            if (TryImproveGear() || TryChore())
             {
                 return;
             }
@@ -384,6 +403,24 @@ namespace NpcsAlive.Npc
                     Start(job, e, why);
                     break;
             }
+        }
+
+        /// <summary>With empty hands, now and then: tends a fire or cooking station of the village (see ChoreTask).</summary>
+        private bool TryChore()
+        {
+            if (Time.time < _nextChoreCheck || CarriedCount > 0)
+            {
+                return false;
+            }
+            _nextChoreCheck = Time.time + Config.ChoreCheckSeconds.Value * Random.Range(0.8f, 1.2f);
+            ChoreTask task = ChoreTask.Find(_body, _stockpile, _carried, SaveCarried);
+            if (task == null)
+            {
+                return false;
+            }
+            _choreTask = task;
+            Start(Job.Chore, default, task.Describe());
+            return true;
         }
 
         /// <summary>With empty hands, now and then: starts getting better gear if the stockpile allows it.</summary>
@@ -544,6 +581,11 @@ namespace NpcsAlive.Npc
             {
                 _gearTask = null;
                 _body.SetCraftingAnimation(0);
+            }
+            if (_choreTask != null)
+            {
+                _choreTask.Release();
+                _choreTask = null;
             }
         }
 

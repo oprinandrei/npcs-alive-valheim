@@ -18,8 +18,10 @@ namespace NpcsAlive
 
         public static void AddConsoleCommands()
         {
-            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_spawn", "na_spawn [n] [gatherer|builder|crafter] - spawn n NPCs here (default 1 gatherer); this zone becomes an anchor; negative n removes that many of the role, nearest first"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_spawn", "na_spawn [n] [gatherer|builder|crafter] | na_spawn reset - spawn n NPCs here (default 1 gatherer); this zone becomes an anchor; negative n removes that many of the role, nearest first; reset replaces every NPC of this anchor with a fresh one of the same role"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_stats", "na_stats - NPC count, update time and memory on the server"));
+            CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_speed",
+                "na_speed [x] - NPCs work x times faster (1 = normal, up to MaxWorkMultiplier); the rest of the world keeps normal speed; no x shows it"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_clear", "na_clear - delete all test NPCs and anchors"));
             CommandManager.Instance.AddConsoleCommand(new ServerCommand("na_village",
                 "na_village | na_village preview village | preview [count] | preview stairs | preview clear - village plan for this zone; debug previews"));
@@ -104,6 +106,16 @@ namespace NpcsAlive
             switch (args[0])
             {
                 case "na_spawn":
+                    if (args.Length == 2 && args[1] == "reset")
+                    {
+                        Dictionary<string, int> reset = mgr.ResetAnchor(pos, sender);
+                        Reply(sender, reset == null
+                            ? "This zone is no anchor: stand in a zone where NPCs live (see na_anchors)."
+                            : reset.Count == 0
+                                ? "No NPCs live at this anchor."
+                                : $"Deleted the NPCs of this anchor; spawning {NpcManager.RolesText(reset)} fresh at its centre once it is loaded.");
+                        break;
+                    }
                     int n = 1;
                     string role = Gatherer.RoleName;
                     for (int a = 1; a < args.Length; a++)
@@ -114,7 +126,7 @@ namespace NpcsAlive
                         }
                         else if (!int.TryParse(args[a], out n))
                         {
-                            Reply(sender, "Usage: na_spawn [n] [gatherer|builder|crafter]");
+                            Reply(sender, "Usage: na_spawn [n] [gatherer|builder|crafter] | na_spawn reset");
                             return;
                         }
                     }
@@ -130,6 +142,20 @@ namespace NpcsAlive
                     break;
                 case "na_stats":
                     Reply(sender, mgr.StatsLine());
+                    break;
+                case "na_speed":
+                    if (args.Length > 1)
+                    {
+                        string v = args[1].TrimStart('x', 'X');
+                        if (!float.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float speed) || speed <= 0f)
+                        {
+                            Reply(sender, "Usage: na_speed [x], e.g. na_speed 4 (1 = normal)");
+                            break;
+                        }
+                        NpcWork.Set(speed);
+                        Jotunn.Logger.LogInfo($"[speed] NPC work x{NpcWork.Multiplier:0.##}, movement x{NpcWork.Move:0.##}");
+                    }
+                    Reply(sender, $"NPC work x{NpcWork.Multiplier:0.##}, movement x{NpcWork.Move:0.##} (max x{Config.MaxWorkMultiplier.Value:0.##} and x{Config.MaxMoveMultiplier.Value:0.##}); the world keeps normal speed. Resets to x1 when the server restarts.");
                     break;
                 case "na_clear":
                     Reply(sender, $"Deleted {mgr.ClearAll()} NPCs and all anchors.");
