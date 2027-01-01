@@ -25,6 +25,8 @@ namespace NpcsAlive.Brain
         Loot,
         /// <summary>Get better tools or clothes: from a chest, or crafted at a station.</summary>
         Gear,
+        /// <summary>A village chore: fuel for a fire, food onto a cooking station, cooked food off it.</summary>
+        Chore,
         Wander,
     }
 

@@ -42,6 +42,8 @@ namespace NpcsAlive.Village
         public float Radius;
         /// <summary>Villagers the plan was sized for.</summary>
         public int Population;
+        /// <summary>Storage rooms added because the chests were full ("storage +1", ...).</summary>
+        public int ExtraStorage;
         public readonly List<PlannedBuilding> Buildings = new List<PlannedBuilding>();
         /// <summary>Main road first, then each building's path, in building order.</summary>
         public readonly List<RoadPoint> Roads = new List<RoadPoint>();
@@ -95,6 +97,8 @@ namespace NpcsAlive.Village
         public int NpcsPerHouse = 2;
         public int NpcsPerStorage = 10;
         public int NpcsPerKitchen = 12;
+        /// <summary>Storage rooms asked for because the chests were full, on top of those for the population.</summary>
+        public int ExtraStorage;
         /// <summary>Plan a paved main road and dirt paths to the doors.</summary>
         public bool Roads = true;
         /// <summary>Share of house plots that get a bigger house later, replacing the first.</summary>
@@ -168,6 +172,11 @@ namespace NpcsAlive.Village
                     list.Add($"kitchen {++kitchens}");
                 }
             }
+            // Named apart from the population's storage rooms, so a larger population does not rename them.
+            for (int i = 1; i <= set.ExtraStorage; i++)
+            {
+                list.Add($"storage +{i}");
+            }
             return list;
         }
 
@@ -187,7 +196,7 @@ namespace NpcsAlive.Village
 
         private static VillagePlan PlanOnce(int seed, float cx, float cz, Height height, VillageSettings set, float R)
         {
-            var plan = new VillagePlan { Seed = seed, CenterX = cx, CenterZ = cz, Radius = R, Population = set.Population };
+            var plan = new VillagePlan { Seed = seed, CenterX = cx, CenterZ = cz, Radius = R, Population = set.Population, ExtraStorage = set.ExtraStorage };
             var placed = new List<Placed>();
             s_level = set.Level;
             foreach (string name in Program(set))

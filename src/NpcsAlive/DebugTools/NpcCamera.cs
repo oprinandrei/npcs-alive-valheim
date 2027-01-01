@@ -25,6 +25,8 @@ namespace NpcsAlive.DebugTools
             public ZDOID Id;
             public Vector3 Position;
             public string Name;
+            public string Role;
+            public string Job;
         }
 
         private readonly List<Entry> _npcs = new List<Entry>();
@@ -78,6 +80,8 @@ namespace NpcsAlive.DebugTools
                 pkg.Write(zdo.m_uid);
                 pkg.Write(zdo.GetPosition());
                 pkg.Write(zdo.GetString(NpcVars.Name, ""));
+                pkg.Write(NpcManager.RoleTitle(zdo.GetString(NpcVars.Role, Gatherer.RoleName)));
+                pkg.Write(NpcManager.Instance.JobOf(zdo) ?? "");
             }
             ZRoutedRpc.instance.InvokeRoutedRPC(sender, ListRpc, pkg);
         }
@@ -93,7 +97,10 @@ namespace NpcsAlive.DebugTools
             int n = pkg.ReadInt();
             for (int i = 0; i < n; i++)
             {
-                cam._npcs.Add(new Entry { Id = pkg.ReadZDOID(), Position = pkg.ReadVector3(), Name = pkg.ReadString() });
+                cam._npcs.Add(new Entry
+                {
+                    Id = pkg.ReadZDOID(), Position = pkg.ReadVector3(), Name = pkg.ReadString(), Role = pkg.ReadString(), Job = pkg.ReadString(),
+                });
             }
             // Stay on the same NPC when the list changes order or size.
             int found = cam._npcs.FindIndex(e => e.Id == cam._current);
@@ -216,7 +223,7 @@ namespace NpcsAlive.DebugTools
             _index = ((_index + step) % _npcs.Count + _npcs.Count) % _npcs.Count;
             _current = _npcs[_index].Id;
             Entry e = _npcs[_index];
-            Message($"{(e.Name.Length > 0 ? e.Name : "NPC")}  ({_index + 1}/{_npcs.Count}, {e.Id})");
+            Message($"{(e.Name.Length > 0 ? e.Name : "NPC")} ({e.Role})  ({_index + 1}/{_npcs.Count}, {e.Id})");
             // Jump rather than glide across the map.
             _smoothFocus = e.Position;
         }
@@ -250,8 +257,47 @@ namespace NpcsAlive.DebugTools
             {
                 _camPos.y = ground;
             }
+            _labelAt = target + Vector3.up * 2.3f;
+            _hasLabelAt = true;
             cam.position = _camPos;
             cam.rotation = Quaternion.LookRotation(look - _camPos);
+        }
+
+        private GUIStyle _labelStyle;
+        private Vector3 _labelAt;
+        private bool _hasLabelAt;
+
+        /// <summary>While watching: the NPC's name, role and job above its head, whatever the distance.</summary>
+        private void OnGUI()
+        {
+            if (!_watching || !_hasLabelAt || _npcs.Count == 0 || Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+            Camera cam = Utils.GetMainCamera();
+            if (cam == null)
+            {
+                return;
+            }
+            Vector3 screen = cam.WorldToScreenPoint(_labelAt);
+            if (screen.z <= 0f)
+            {
+                return;
+            }
+            Entry e = _npcs[Mathf.Clamp(_index, 0, _npcs.Count - 1)];
+            if (_labelStyle == null)
+            {
+                _labelStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.LowerCenter, fontSize = 18, richText = true };
+            }
+            string job = e.Job.Length > 0 ? e.Job : "not loaded on the server";
+            string text = $"<b>{(e.Name.Length > 0 ? e.Name : "NPC")}</b>\n{e.Role}: {job}";
+            var rect = new Rect(screen.x - 250f, Screen.height - screen.y - 60f, 500f, 60f);
+            // A dark copy behind it, readable on snow and sky.
+            Color color = GUI.color;
+            GUI.color = Color.black;
+            GUI.Label(new Rect(rect.x + 1f, rect.y + 1f, rect.width, rect.height), text, _labelStyle);
+            GUI.color = color;
+            GUI.Label(rect, $"<color=#ffe8a0>{text}</color>", _labelStyle);
         }
 
         private static void Print(string text)
@@ -334,6 +380,20 @@ namespace NpcsAlive.DebugTools
                 if (Instance != null && Instance._watching && ZNet.instance != null && !ZNet.instance.IsServer())
                 {
                     pos = Instance._focus;
+                }
+            }
+        }
+
+        /// <summary>While watching, no vanilla (white) name and health bar over NPCs: the watched one has its own label.</summary>
+        [HarmonyPatch(typeof(EnemyHud), "TestShow")]
+        private static class EnemyHudPatch
+        {
+            private static void Postfix(Character c, ref bool __result)
+            {
+                if (__result && Instance != null && Instance._watching && c != null && c.m_nview != null && c.m_nview.IsValid()
+                    && c.m_nview.GetZDO().GetBool(NpcVars.IsNpc))
+                {
+                    __result = false;
                 }
             }
         }

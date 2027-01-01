@@ -15,6 +15,12 @@ namespace NpcsAlive
         public static ConfigEntry<float> DecisionIntervalMax;
         public static ConfigEntry<float> MoveTimeoutSeconds;
         public static ConfigEntry<float> RunDistance;
+        public static ConfigEntry<bool> UseDoors;
+        public static ConfigEntry<bool> DoChores;
+        public static ConfigEntry<float> ChoreCheckSeconds;
+        public static ConfigEntry<float> RefuelBelow;
+        public static ConfigEntry<bool> SleepAtNight;
+        public static ConfigEntry<bool> SitWhenIdle;
 
         public static ConfigEntry<string> AxePrefab;
         public static ConfigEntry<string> PickaxePrefab;
@@ -50,6 +56,8 @@ namespace NpcsAlive
         public static ConfigEntry<string> ChestPrefab;
         public static ConfigEntry<bool> AutoPlaceChest;
         public static ConfigEntry<int> MaxChests;
+        public static ConfigEntry<bool> AddStorageRooms;
+        public static ConfigEntry<bool> CrafterMakesChests;
         public static ConfigEntry<float> StockpileRadius;
         public static ConfigEntry<float> ChestRange;
         public static ConfigEntry<string> StockTargets;
@@ -78,6 +86,8 @@ namespace NpcsAlive
         public static ConfigEntry<string> LevelToolPrefab;
         public static ConfigEntry<float> LevelSecondsPerPoint;
         public static ConfigEntry<string> PlanTestAt;
+        public static ConfigEntry<float> MaxWorkMultiplier;
+        public static ConfigEntry<float> MaxMoveMultiplier;
         public static ConfigEntry<float> VillageRadius;
         public static ConfigEntry<int> HousesPerVillage;
         public static ConfigEntry<int> TowersPerVillage;
@@ -107,7 +117,13 @@ namespace NpcsAlive
             WanderRadius = f.Bind("NPC", "WanderRadius", 10f, "How far from home the NPC walks when it has nothing to do, in metres.");
             DecisionIntervalMin = f.Bind("NPC", "DecisionIntervalMin", 1f, "Shortest time between decisions, in seconds.");
             DecisionIntervalMax = f.Bind("NPC", "DecisionIntervalMax", 2f, "Longest time between decisions, in seconds.");
-            RunDistance = f.Bind("NPC", "RunDistance", 4f, "NPCs run when the target is farther than this, in metres, and walk the rest. A large value makes them walk everywhere.");
+            UseDoors = f.Bind("NPC", "UseDoors", true, "NPCs open a closed door their way goes through, walk through, and close it behind them.");
+            DoChores = f.Bind("NPC", "DoChores", true, "Gatherers tend the village's fires (fuel from the chests) and cooking stations (raw food from the chests on, cooked food off).");
+            ChoreCheckSeconds = f.Bind("NPC", "ChoreCheckSeconds", 20f, "How often a gatherer with empty hands looks for a chore, in seconds.");
+            RefuelBelow = f.Bind("NPC", "RefuelBelow", 0.5f, "A fire gets fuel when it has less than this share of its maximum (0 to 1).");
+            SleepAtNight = f.Bind("NPC", "SleepAtNight", true, "At night NPCs take a free bed in the village (one no player owns), walk to it and lie down until morning.");
+            SitWhenIdle = f.Bind("NPC", "SitWhenIdle", true, "NPCs with nothing to do for a while sit on a free chair or bench within 20 m.");
+            RunDistance = f.Bind("NPC", "RunDistance", 0f, "NPCs walk the last this many metres to a target and run before that; 0 runs all the way (they stop at the target's range either way). A large value makes them walk everywhere.");
             MoveTimeoutSeconds = f.Bind("NPC", "MoveTimeoutSeconds", 20f, "A walk taking longer than this plus one second per metre counts as stuck; the NPC picks another target.");
 
             AxePrefab = f.Bind("Gatherer", "AxePrefab", "AxeStone", "Axe each gatherer holds for trees and logs; its damage and tool tier are used.");
@@ -152,8 +168,10 @@ namespace NpcsAlive
             CarryCapacity = f.Bind("Carrying", "CarryCapacity", 50, "Items an NPC carries before it walks to the stockpile.");
 
             ChestPrefab = f.Bind("Stockpile", "ChestPrefab", "piece_chest_wood", "Vanilla chest the stockpile uses and places.");
-            AutoPlaceChest = f.Bind("Stockpile", "AutoPlaceChest", true, "The server places a chest at the anchor when none there has room.");
-            MaxChests = f.Bind("Stockpile", "MaxChests", 4, "Most chests the server places at one anchor; after that, items go on the ground.");
+            AutoPlaceChest = f.Bind("Stockpile", "AutoPlaceChest", true, "The server places a chest at the anchor when none there has room, in a village without a crafter. With a crafter, the crafter makes the chest from its recipe.");
+            MaxChests = f.Bind("Stockpile", "MaxChests", 8, "Most chests in the stockpile yard around the anchor point (storage rooms not counted). With that many, or no free level spot, the builders get another storage room (AddStorageRooms).");
+            CrafterMakesChests = f.Bind("Stockpile", "CrafterMakesChests", true, "When the chests are full, the village's crafter makes another chest from its recipe, at a free spot of the stockpile yard.");
+            AddStorageRooms = f.Bind("Stockpile", "AddStorageRooms", true, "When the chests are full and the yard has no spot for another, plan one more storage room for the builders (saved on the workbench).");
             StockpileRadius = f.Bind("Stockpile", "StockpileRadius", 5f, "Radius around the anchor point that counts as the stockpile, in metres.");
             ChestRange = f.Bind("Stockpile", "ChestRange", 2f, "Distance from a chest at which the NPC puts items in, in metres.");
             StockTargets = f.Bind("Stockpile", "StockTargets", "Wood:200,Stone:100,Flint:30",
@@ -201,6 +219,8 @@ namespace NpcsAlive
             BuildPalisade = f.Bind("Village", "BuildPalisade", true, "Plan a ring of stake walls with a gate around the village.");
             MaxHeightDifference = f.Bind("Village", "MaxHeightDifference", 2f,
                 "Largest height difference under a building, in metres; steeper plots are not used. The floor goes on the highest point, with posts below.");
+            MaxWorkMultiplier = f.Bind("Debug", "MaxWorkMultiplier", 16f, "Highest NPC work speed na_speed accepts (hits, hammering, levelling, decisions).");
+            MaxMoveMultiplier = f.Bind("Debug", "MaxMoveMultiplier", 3f, "NPC movement speeds up with na_speed only up to this; faster bodies overshoot their paths and corners.");
             PlanTestAt = f.Bind("Debug", "PlanTestAt", "", "\"x,z\": on server start, log the village plan for the zone at this position ([village] plan test).");
             DumpPieces = f.Bind("Debug", "DumpPieces", false, "On server start, log every buildable piece with its size and recipe ([piece] lines).");
             StatsLogIntervalSeconds = f.Bind("Logging", "StatsLogIntervalSeconds", 60f, "How often the server logs NPC timing and memory.");
